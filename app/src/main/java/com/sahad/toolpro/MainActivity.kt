@@ -5,17 +5,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.MediaStore
-import android.view.MotionEvent
+import android.util.Base64
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -32,12 +35,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.EnumMap
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -86,8 +95,7 @@ class MainActivity : AppCompatActivity() {
         LOGIN_WAIT_HOME,
         TFA_CLICK_AUTH_APP,
         TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED,
-        TFA_WAIT_CANT_SCAN,
-        TFA_EXTRACT_KEY_AND_NEXT,
+        TFA_WAIT_QR_OR_KEY,
         TFA_SUBMIT_TOTP,
         TFA_WAIT_DONE
     }
@@ -214,39 +222,55 @@ class MainActivity : AppCompatActivity() {
             var txt = (document.body.innerText || '').toLowerCase();
             return txt.indexOf("can't scan") !== -1 || txt.indexOf("can’t scan") !== -1 || txt.indexOf("cant scan") !== -1;
         }
-        function getCantScanTapTarget() {
-            var texts = ["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan", "cant scan", "trouble scanning"];
-            var els = Array.prototype.slice.call(
-                document.querySelectorAll('a, button, [role="button"], [role="link"], span, label, p, div')
-            ).filter(function(el) {
-                return isVisible(el);
-            });
-            els.sort(function(a, b) {
-                return (a.innerText || '').length - (b.innerText || '').length;
-            });
-            for (var j = 0; j < texts.length; j++) {
-                for (var i = 0; i < els.length; i++) {
-                    var t = (els[i].innerText || els[i].textContent || '').trim().toLowerCase();
-                    if (t.length > 0 && t.length < 65 && t.indexOf(texts[j]) !== -1) {
-                        var target = els[i].closest('a, button, [role="button"], [role="link"]') || els[i];
-                        try { target.scrollIntoView({ block: 'center', inline: 'center' }); } catch(e) {}
-                        var r = target.getBoundingClientRect();
-                        if (r.width <= 0 || r.height <= 0) r = els[i].getBoundingClientRect();
-                        return {
-                            found: true,
-                            xRatio: (r.left + r.width / 2) / window.innerWidth,
-                            yRatio: (r.top + r.height / 2) / window.innerHeight,
-                            el: target,
-                            inner: els[i]
-                        };
-                    }
-                }
-            }
-            return { found: false };
-        }
         function hasXError() {
             var txt = (document.body.innerText || '').toLowerCase();
             return txt.indexOf('something went wrong') !== -1 || txt.indexOf('try again later') !== -1;
+        }
+        function extractQrDataUrl() {
+            var imgs = document.querySelectorAll('img');
+            for (var i = 0; i < imgs.length; i++) {
+                var img = imgs[i];
+                var r = img.getBoundingClientRect();
+                if ((img.naturalWidth >= 80 && img.naturalHeight >= 80) || (r.width >= 90 && r.height >= 90)) {
+                    try { img.scrollIntoView({ block: 'end', inline: 'center' }); } catch(e) {}
+                    if (img.src && img.src.indexOf('data:image/') === 0) {
+                        return { found: true, dataUrl: img.src };
+                    }
+                    try {
+                        var c = document.createElement('canvas');
+                        c.width = img.naturalWidth || r.width;
+                        c.height = img.naturalHeight || r.height;
+                        var ctx = c.getContext('2d');
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.fillRect(0, 0, c.width, c.height);
+                        ctx.drawImage(img, 0, 0, c.width, c.height);
+                        return { found: true, dataUrl: c.toDataURL('image/png') };
+                    } catch(e) {
+                        return { found: true, dataUrl: '' };
+                    }
+                }
+            }
+            var canvases = document.querySelectorAll('canvas');
+            for (var j = 0; j < canvases.length; j++) {
+                var cv = canvases[j];
+                if (cv.width >= 80 && cv.height >= 80) {
+                    try { cv.scrollIntoView({ block: 'end', inline: 'center' }); } catch(e) {}
+                    try {
+                        return { found: true, dataUrl: cv.toDataURL('image/png') };
+                    } catch(e) {
+                        return { found: true, dataUrl: '' };
+                    }
+                }
+            }
+            var svgs = document.querySelectorAll('svg');
+            for (var k = 0; k < svgs.length; k++) {
+                var sr = svgs[k].getBoundingClientRect();
+                if (sr.width >= 90 && sr.height >= 90) {
+                    try { svgs[k].scrollIntoView({ block: 'end', inline: 'center' }); } catch(e) {}
+                    return { found: true, dataUrl: '' };
+                }
+            }
+            return { found: false, dataUrl: '' };
         }
         function findCodeInput() {
             var selectors = [
@@ -606,7 +630,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> {
-                            appendLog("⚠️ X Error: 'Something went wrong'. Please wait a moment and retry.")
+                            appendLog("⚠️ X Error: 'Something went wrong'. Wait a moment and retry.")
                             stopAutomation()
                         }
                         "filled" -> {
@@ -710,7 +734,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> {
-                            appendLog("⚠️ X Error: 'Something went wrong'. Please wait a moment and retry.")
+                            appendLog("⚠️ X Error: 'Something went wrong'. Wait a moment and retry.")
                             stopAutomation()
                         }
                         "password_filled" -> {
@@ -881,7 +905,7 @@ class MainActivity : AppCompatActivity() {
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
-                        if (hasCantScanOnPage()) return { status: 'qr_screen' };
+                        if (hasCantScanOnPage() || extractQrDataUrl().found) return { status: 'qr_screen' };
                         if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
                         var codeInp = findCodeInput();
                         if (codeInp) return { status: 'code_screen' };
@@ -918,15 +942,15 @@ class MainActivity : AppCompatActivity() {
                             scheduleNextStep(500)
                         }
                         "get_started_clicked" -> {
-                            appendLog("🚀 Clicked Get Started.")
-                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            appendLog("🚀 Clicked Get Started. Waiting for QR page...")
+                            currentState = FlowState.TFA_WAIT_QR_OR_KEY
                             loopTicks = 0
                             scheduleNextStep(2500)
                         }
                         "qr_screen" -> {
-                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            currentState = FlowState.TFA_WAIT_QR_OR_KEY
                             loopTicks = 0
-                            scheduleNextStep(1000)
+                            scheduleNextStep(800)
                         }
                         else -> {
                             heartbeatLog("⏳ Looking for Authentication app...")
@@ -944,7 +968,7 @@ class MainActivity : AppCompatActivity() {
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
-                        if (hasCantScanOnPage()) return { status: 'cant_scan_screen' };
+                        if (hasCantScanOnPage() || extractQrDataUrl().found) return { status: 'qr_screen' };
                         if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
                         var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
                         if (passInp && isVisible(passInp)) {
@@ -1012,14 +1036,14 @@ class MainActivity : AppCompatActivity() {
                         }
                         "get_started_clicked" -> {
                             appendLog("🚀 Clicked Get Started. Waiting for QR page...")
-                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            currentState = FlowState.TFA_WAIT_QR_OR_KEY
                             loopTicks = 0
                             scheduleNextStep(2500)
                         }
-                        "cant_scan_screen" -> {
-                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                        "qr_screen" -> {
+                            currentState = FlowState.TFA_WAIT_QR_OR_KEY
                             loopTicks = 0
-                            scheduleNextStep(1000)
+                            scheduleNextStep(800)
                         }
                         else -> {
                             heartbeatLog("⏳ Waiting for Send Code / Password / Code / Get Started...")
@@ -1029,36 +1053,32 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            FlowState.TFA_WAIT_CANT_SCAN -> {
-                val doNativeTap = (loopTicks % 2 == 0)
+            FlowState.TFA_WAIT_QR_OR_KEY -> {
                 val js = """
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
-                        if (hasCantScanOnPage()) {
-                            var info = getCantScanTapTarget();
-                            if (info.found) {
-                                if (!$doNativeTap) {
-                                    clickAction(info.inner);
-                                    if (info.el !== info.inner) clickAction(info.el);
-                                }
-                                return { status: 'clicking_cant_scan', x: info.xRatio, y: info.yRatio };
-                            }
-                            return { status: 'clicking_cant_scan', x: -1, y: -1 };
-                        }
                         var otpLink = document.querySelector('a[href*="otpauth://"]');
-                        if (otpLink) return { status: 'ready_for_key' };
-                        var bodyTxt = (document.body.innerText || '').toLowerCase();
-                        if (bodyTxt.indexOf('enter this') !== -1 || bodyTxt.indexOf('text code') !== -1 || bodyTxt.indexOf('secret') !== -1 || bodyTxt.indexOf('authentication app') === -1) {
-                            var leaf = document.querySelectorAll('span, code, p, strong, b, div');
-                            for (var i = 0; i < leaf.length; i++) {
-                                if (leaf[i].children.length === 0) {
-                                    var clean = (leaf[i].innerText || '').trim().replace(/\s+/g, '');
-                                    if (/^[A-Z2-7]{16,32}$/.test(clean) && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(clean)) {
-                                        return { status: 'ready_for_key' };
-                                    }
+                        if (otpLink) {
+                            var mOtp = otpLink.href.match(/secret=([A-Z2-7]{12,64})/i);
+                            if (mOtp) return { status: 'key_found', key: mOtp[1].toUpperCase() };
+                        }
+                        if (!hasCantScanOnPage()) {
+                            var candidates = document.querySelectorAll('span, div, code, p, strong, b');
+                            for (var i = 0; i < candidates.length; i++) {
+                                var clean = (candidates[i].innerText || '').trim().replace(/\s+/g, '');
+                                if (/^[A-Z2-7]{16,32}$/.test(clean) && candidates[i].children.length === 0 && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(clean)) {
+                                    return { status: 'key_found', key: clean };
                                 }
                             }
+                        }
+                        var qrInfo = extractQrDataUrl();
+                        if (qrInfo.found) {
+                            return { status: 'qr_image', dataUrl: qrInfo.dataUrl };
+                        }
+                        if (hasCantScanOnPage()) {
+                            clickSmallText(["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan"]);
+                            return { status: 'clicking_cant_scan' };
                         }
                         clickButtonExactOrMatch(['get started']);
                         return { status: 'waiting' };
@@ -1070,93 +1090,35 @@ class MainActivity : AppCompatActivity() {
                             appendLog("⚠️ X Error on QR page. Tap OK & retry Start 2FA Setup.")
                             stopAutomation()
                         }
-                        "ready_for_key" -> {
-                            appendLog("✅ Secret key page opened!")
-                            currentState = FlowState.TFA_EXTRACT_KEY_AND_NEXT
-                            loopTicks = 0
-                            scheduleNextStep(1000)
+                        "key_found" -> {
+                            val key = obj.optString("key")
+                            onSecretKeyFound(key)
+                        }
+                        "qr_image" -> {
+                            val dataUrl = obj.optString("dataUrl")
+                            var secret = ""
+                            if (dataUrl.contains("base64,")) {
+                                secret = decodeSecretFromDataUrl(dataUrl)
+                            }
+                            if (secret.isEmpty()) {
+                                // Fallback: capture live WebView bitmap directly
+                                secret = decodeSecretFromWebViewScreen()
+                            }
+                            if (secret.isNotEmpty()) {
+                                appendLog("📸 QR Code scanned automatically!")
+                                onSecretKeyFound(secret)
+                            } else {
+                                // Wait a tick for scroll or image render, and also try JS link
+                                heartbeatLog("📸 Scanning QR Code...")
+                                scheduleNextStep(1500)
+                            }
                         }
                         "clicking_cant_scan" -> {
-                            val xr = obj.optDouble("x", -1.0).toFloat()
-                            val yr = obj.optDouble("y", -1.0).toFloat()
-                            if (doNativeTap && xr > 0f && yr > 0f) {
-                                tapWebViewNormalized(xr, yr)
-                            }
-                            heartbeatLog("🔗 Tapping 'Can't scan the QR code?'...")
-                            scheduleNextStep(1800)
-                        }
-                        else -> {
-                            heartbeatLog("⏳ Looking for 'Can't scan the QR code?'...")
-                            scheduleNextStep(1800)
-                        }
-                    }
-                }
-            }
-
-            FlowState.TFA_EXTRACT_KEY_AND_NEXT -> {
-                val js = """
-                    (function() {
-                        $reactHelpersJs
-                        if (hasCantScanOnPage()) {
-                            clickSmallText(["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan"]);
-                            return { status: 'need_cant_scan' };
-                        }
-                        var text = document.body.innerText || '';
-                        var key = '';
-                        var otpLink = document.querySelector('a[href*="otpauth://"]');
-                        if (otpLink) {
-                            var mOtp = otpLink.href.match(/secret=([A-Z2-7]{12,32})/i);
-                            if (mOtp) key = mOtp[1].toUpperCase();
-                        }
-                        if (!key) {
-                            var candidates = document.querySelectorAll('span, div, code, p, strong, b');
-                            for (var i = 0; i < candidates.length; i++) {
-                                var t = (candidates[i].innerText || '').trim();
-                                var clean = t.replace(/\s+/g, '');
-                                if (/^[A-Z2-7]{16,32}$/.test(clean) && candidates[i].children.length === 0 && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(clean)) {
-                                    key = clean;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!key) {
-                            var m = text.match(/\b([A-Z2-7]{16,32})\b/);
-                            if (m && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(m[1])) {
-                                key = m[1];
-                            }
-                        }
-                        if (key) {
-                            setTimeout(function() {
-                                clickButtonExactOrMatch(['next', 'continue']);
-                            }, 500);
-                            return { status: 'found', key: key };
-                        }
-                        return { status: 'waiting' };
-                    })();
-                """.trimIndent()
-                evalJs(js) { obj ->
-                    when (obj?.optString("status")) {
-                        "need_cant_scan" -> {
-                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            heartbeatLog("🔗 Opening Secret Key...")
                             scheduleNextStep(1500)
                         }
-                        "found" -> {
-                            val key = obj.optString("key")
-                            extractedKey = key
-                            tvTotpKeyDisplay.text = key
-                            etSecretKey.setText(key)
-                            appendLog("🔐 Secret Key Extracted: $key")
-                            if (!autoCopiedKey && key.isNotEmpty()) {
-                                copyToClipboard("2FA Key", key)
-                                appendLog("📋 2FA Key auto-copied to clipboard!")
-                                autoCopiedKey = true
-                            }
-                            currentState = FlowState.TFA_SUBMIT_TOTP
-                            loopTicks = 0
-                            scheduleNextStep(2000)
-                        }
                         else -> {
-                            heartbeatLog("⏳ Waiting for 2FA Secret Key...")
+                            heartbeatLog("⏳ Waiting for QR Code / Secret Key...")
                             scheduleNextStep(1800)
                         }
                     }
@@ -1238,6 +1200,95 @@ class MainActivity : AppCompatActivity() {
 
             FlowState.IDLE -> stopAutomation()
         }
+    }
+
+    private fun onSecretKeyFound(key: String) {
+        extractedKey = key
+        tvTotpKeyDisplay.text = key
+        etSecretKey.setText(key)
+        appendLog("🔐 Secret Key Extracted: $key")
+        if (!autoCopiedKey && key.isNotEmpty()) {
+            copyToClipboard("2FA Key", key)
+            appendLog("📋 2FA Key auto-copied to clipboard!")
+            autoCopiedKey = true
+        }
+        val clickNextJs = """
+            (function() {
+                $reactHelpersJs
+                clickButtonExactOrMatch(['next', 'continue']);
+                return { ok: true };
+            })();
+        """.trimIndent()
+        evalJs(clickNextJs) {
+            currentState = FlowState.TFA_SUBMIT_TOTP
+            loopTicks = 0
+            scheduleNextStep(2000)
+        }
+    }
+
+    private fun decodeSecretFromDataUrl(dataUrl: String): String {
+        return try {
+            val b64 = dataUrl.substringAfter("base64,")
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
+            val qrText = decodeQrFromBitmap(bmp) ?: return ""
+            extractSecretFromQrText(qrText)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun decodeSecretFromWebViewScreen(): String {
+        if (webView.width <= 20 || webView.height <= 20) return ""
+        return try {
+            val bmp = Bitmap.createBitmap(webView.width, webView.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            webView.draw(canvas)
+            val qrText = decodeQrFromBitmap(bmp) ?: ""
+            bmp.recycle()
+            if (qrText.isNotEmpty()) extractSecretFromQrText(qrText) else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun decodeQrFromBitmap(bitmap: Bitmap): String? {
+        return try {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return null
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val source = RGBLuminanceSource(w, h, pixels)
+            val hints = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
+                put(DecodeHintType.TRY_HARDER, true)
+            }
+            val reader = MultiFormatReader()
+            val result = try {
+                reader.decode(BinaryBitmap(HybridBinarizer(source)), hints)
+            } catch (_: Exception) {
+                reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), hints)
+            }
+            result?.text
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractSecretFromQrText(qrText: String): String {
+        try {
+            if (qrText.contains("otpauth://", ignoreCase = true)) {
+                val secret = Uri.parse(qrText).getQueryParameter("secret")
+                if (!secret.isNullOrBlank()) {
+                    return secret.trim().uppercase(Locale.US)
+                }
+            }
+        } catch (_: Exception) {}
+        val match = Regex("secret=([A-Z2-7]{12,64})", RegexOption.IGNORE_CASE).find(qrText)
+        if (match != null) return match.groupValues[1].uppercase(Locale.US)
+        val rawClean = qrText.trim().uppercase(Locale.US)
+        if (Regex("^[A-Z2-7]{16,32}$").matches(rawClean)) return rawClean
+        return ""
     }
 
     private fun submitTotpCode(totp: String) {
@@ -1379,21 +1430,6 @@ class MainActivity : AppCompatActivity() {
         if (atBottom) {
             logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
         }
-    }
-
-    private fun tapWebViewNormalized(xRatio: Float, yRatio: Float) {
-        if (webView.width <= 10 || webView.height <= 10) return
-        val x = xRatio.coerceIn(0.02f, 0.98f) * webView.width
-        val y = yRatio.coerceIn(0.02f, 0.98f) * webView.height
-        val downTime = SystemClock.uptimeMillis()
-        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-        val upEvent = MotionEvent.obtain(downTime, downTime + 60, MotionEvent.ACTION_UP, x, y, 0)
-        webView.dispatchTouchEvent(downEvent)
-        handler.postDelayed({
-            webView.dispatchTouchEvent(upEvent)
-            downEvent.recycle()
-            upEvent.recycle()
-        }, 60)
     }
 
     private fun toast(msg: String) {
