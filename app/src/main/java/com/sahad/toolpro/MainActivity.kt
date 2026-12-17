@@ -67,7 +67,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
 
     private lateinit var etVerifCode: EditText
-    private lateinit var btnPasteCode: Button
     private lateinit var btnSubmitCode: Button
 
     private lateinit var et2faPassword: EditText
@@ -227,6 +226,40 @@ class MainActivity : AppCompatActivity() {
             var txt = (document.body.innerText || '').toLowerCase();
             return txt.indexOf('something went wrong') !== -1 || txt.indexOf('try again later') !== -1;
         }
+        function findTotpInput() {
+            var sels = [
+                '[role="dialog"] input[autocomplete="one-time-code"]',
+                '[role="dialog"] input[inputmode="numeric"]',
+                '[role="dialog"] input[type="text"]',
+                '[role="dialog"] input[type="tel"]',
+                '[role="dialog"] input[type="number"]',
+                'input[autocomplete="one-time-code"]',
+                'input[inputmode="numeric"]'
+            ];
+            for (var i = 0; i < sels.length; i++) {
+                var el = document.querySelector(sels[i]);
+                if (el && isVisible(el) && !el.closest('[role="search"]')) return el;
+            }
+            return null;
+        }
+        function is2faCompletedOnPage() {
+            var dialog = document.querySelector('[role="dialog"]');
+            var txt = (document.body.innerText || '').toLowerCase();
+            if (txt.indexOf("you're all set") !== -1 || txt.indexOf("you’re all set") !== -1 ||
+                txt.indexOf("two-factor authentication is on") !== -1) {
+                return true;
+            }
+            if (!dialog) {
+                var cbs = document.querySelectorAll('input[type="checkbox"]');
+                for (var i = 0; i < cbs.length; i++) {
+                    if (cbs[i].checked) return true;
+                }
+                if (txt.indexOf('backup codes') !== -1 && txt.indexOf('additional methods') !== -1) {
+                    return true;
+                }
+            }
+            return false;
+        }
         function extractQrDataUrl(allowSvg) {
             var imgs = document.querySelectorAll('img');
             for (var i = 0; i < imgs.length; i++) {
@@ -336,7 +369,6 @@ class MainActivity : AppCompatActivity() {
         tvLog = findViewById(R.id.tvLog)
 
         etVerifCode = findViewById(R.id.etVerifCode)
-        btnPasteCode = findViewById(R.id.btnPasteCode)
         btnSubmitCode = findViewById(R.id.btnSubmitCode)
 
         et2faPassword = findViewById(R.id.et2faPassword)
@@ -489,26 +521,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnPasteCode.setOnClickListener {
-            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = cb.primaryClip
-            if (clip != null && clip.itemCount > 0) {
-                val pasted = clip.getItemAt(0).coerceToText(this).toString().trim()
-                if (pasted.isNotEmpty()) {
-                    etVerifCode.setText(pasted)
-                    toast("Code pasted!")
-                } else {
-                    toast("Clipboard is empty!")
-                }
-            } else {
-                toast("Nothing in clipboard!")
-            }
-        }
-
         btnSubmitCode.setOnClickListener {
-            val code = etVerifCode.text.toString().trim()
+            var code = etVerifCode.text.toString().trim()
             if (code.isEmpty()) {
-                toast("Verification Code লিখুন!")
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cb.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    val pasted = clip.getItemAt(0).coerceToText(this).toString().trim()
+                    if (pasted.isNotEmpty()) {
+                        code = pasted
+                        etVerifCode.setText(code)
+                    }
+                }
+            }
+            if (code.isEmpty()) {
+                toast("Clipboard খালি! আগে কোড কপি করুন।")
                 return@setOnClickListener
             }
             appendLog("📩 Submitting Verification Code...")
@@ -1158,8 +1185,14 @@ class MainActivity : AppCompatActivity() {
                 val js = """
                     (function() {
                         $reactHelpersJs
-                        var inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"], input[inputmode="numeric"]');
-                        if (!inp || !isVisible(inp)) {
+                        if (clickButtonExactOrMatch(['done', 'got it', 'finish'])) {
+                            return { status: 'done' };
+                        }
+                        if (is2faCompletedOnPage()) {
+                            return { status: 'done' };
+                        }
+                        var inp = findTotpInput();
+                        if (!inp) {
                             clickButtonExactOrMatch(['next', 'continue']);
                             return { status: 'waiting' };
                         }
@@ -1173,14 +1206,20 @@ class MainActivity : AppCompatActivity() {
                     })();
                 """.trimIndent()
                 evalJs(js) { obj ->
-                    if (obj?.optString("status") == "submitted") {
-                        appendLog("⚡ Submitted TOTP: $totp")
-                        currentState = FlowState.TFA_WAIT_DONE
-                        loopTicks = 0
-                        scheduleNextStep(2500)
-                    } else {
-                        heartbeatLog("⏳ Waiting for TOTP input box...")
-                        scheduleNextStep(1500)
+                    when (obj?.optString("status")) {
+                        "done" -> {
+                            finish2faAndCopyCookies()
+                        }
+                        "submitted" -> {
+                            appendLog("⚡ Submitted TOTP: $totp")
+                            currentState = FlowState.TFA_WAIT_DONE
+                            loopTicks = 0
+                            scheduleNextStep(2500)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for TOTP input box...")
+                            scheduleNextStep(1500)
+                        }
                     }
                 }
             }
@@ -1189,23 +1228,21 @@ class MainActivity : AppCompatActivity() {
                 val js = """
                     (function() {
                         $reactHelpersJs
-                        var totpInp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"], input[inputmode="numeric"]');
-                        var txt = (document.body.innerText || '').toLowerCase();
-                        if (totpInp && isVisible(totpInp)) {
-                            if (txt.indexOf('incorrect') !== -1 || txt.indexOf('invalid') !== -1 || txt.indexOf('wrong') !== -1 || txt.indexOf('expired') !== -1) {
+                        if (clickButtonExactOrMatch(['done', 'got it', 'finish', 'close'])) {
+                            return { status: 'done' };
+                        }
+                        if (is2faCompletedOnPage()) {
+                            return { status: 'done' };
+                        }
+                        var totpInp = findTotpInput();
+                        if (totpInp) {
+                            var dialog = document.querySelector('[role="dialog"]');
+                            var dTxt = ((dialog ? dialog.innerText : document.body.innerText) || '').toLowerCase();
+                            if (dTxt.indexOf('incorrect') !== -1 || dTxt.indexOf('invalid') !== -1 || dTxt.indexOf('wrong code') !== -1 || dTxt.indexOf('expired') !== -1) {
                                 return { status: 'totp_retry' };
                             }
                             clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'submit']);
                             return { status: 'waiting' };
-                        }
-                        if (clickButtonExactOrMatch(['done', 'got it', 'finish', 'close'])) {
-                            return { status: 'done' };
-                        }
-                        if (txt.indexOf("you're all set") !== -1 || txt.indexOf("you’re all set") !== -1 ||
-                            txt.indexOf("backup code") !== -1 || txt.indexOf("additional methods") !== -1 ||
-                            txt.indexOf("two-factor authentication is on") !== -1 ||
-                            document.querySelector('input[type="checkbox"]:checked')) {
-                            return { status: 'done' };
                         }
                         return { status: 'waiting' };
                     })();
@@ -1213,14 +1250,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "done" -> {
-                            appendLog("🎉 2FA Setup Completed!")
-                            extractCookiesNow()
-                            if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
-                                copyToClipboard("X Cookies", extractedCookies)
-                                appendLog("📋 Cookies auto-copied to clipboard!")
-                                autoCopiedCookies = true
-                            }
-                            stopAutomation()
+                            finish2faAndCopyCookies()
                         }
                         "totp_retry" -> {
                             appendLog("⚠️ TOTP rejected, retrying with fresh code...")
@@ -1237,6 +1267,17 @@ class MainActivity : AppCompatActivity() {
 
             FlowState.IDLE -> stopAutomation()
         }
+    }
+
+    private fun finish2faAndCopyCookies() {
+        appendLog("🎉 2FA Setup Completed!")
+        extractCookiesNow()
+        if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
+            copyToClipboard("X Cookies", extractedCookies)
+            appendLog("📋 Cookies auto-copied to clipboard!")
+            autoCopiedCookies = true
+        }
+        stopAutomation()
     }
 
     private fun onSecretKeyFound(key: String) {
