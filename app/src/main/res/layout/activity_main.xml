@@ -10,57 +10,26 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#0B1120"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="14dp">
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="12dp">
 
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvHeader"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Sahad Tool Pro"
-                android:textColor="#FFFFFF"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="X Login + 2FA + Cookie Extractor"
-                android:textColor="#9CA3AF"
-                android:textSize="11sp" />
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/btnToggleBrowser"
+        <TextView
+            android:id="@+id/tvHeader"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/btn_dark"
-            android:paddingHorizontal="12dp"
-            android:text="👁️ Show Browser"
-            android:textAllCaps="false"
-            android:textColor="#E5E7EB"
-            android:textSize="12sp" />
+            android:layout_height="wrap_content"
+            android:text="Sahad Tool Pro"
+            android:textColor="#FFFFFF"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="X Login + 2FA + Cookie Extractor"
+            android:textColor="#9CA3AF"
+            android:textSize="11sp" />
     </LinearLayout>
-
-    <!-- Collapsible Live WebView (kept 1dp when hidden so JS never pauses) -->
-    <FrameLayout
-        android:id="@+id/webViewContainer"
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#000000">
-
-        <WebView
-            android:id="@+id/webView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-    </FrameLayout>
 
     <ScrollView
         android:layout_width="match_parent"
@@ -141,22 +110,37 @@
                         android:layout_width="0dp"
                         android:layout_height="44dp"
                         android:layout_marginEnd="6dp"
-                        android:layout_weight="2"
+                        android:layout_weight="1.8"
                         android:background="@drawable/btn_primary"
                         android:text="🚀 Start Login"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnStop"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="0.9"
+                        android:background="@drawable/btn_gold"
+                        android:text="🛑 Stop"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnClearSession"
                         android:layout_width="0dp"
                         android:layout_height="44dp"
-                        android:layout_weight="1"
+                        android:layout_weight="0.9"
                         android:background="@drawable/btn_dark"
                         android:text="🧹 Reset"
                         android:textAllCaps="false"
-                        android:textColor="#D1D5DB" />
+                        android:textColor="#D1D5DB"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -181,7 +165,7 @@
                 <ScrollView
                     android:id="@+id/logScrollView"
                     android:layout_width="match_parent"
-                    android:layout_height="150dp"
+                    android:layout_height="140dp"
                     android:background="@drawable/input_bg"
                     android:nestedScrollingEnabled="true"
                     android:padding="10dp">
@@ -196,6 +180,57 @@
                         android:textIsSelectable="true"
                         android:textSize="11sp" />
                 </ScrollView>
+            </LinearLayout>
+
+            <!-- Live WebView Card (Right below Live Log, slightly larger) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/card_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="🌐 Live WebView"
+                        android:textColor="#38BDF8"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnToggleBrowser"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:background="@drawable/btn_dark"
+                        android:paddingHorizontal="10dp"
+                        android:text="🙈 Hide"
+                        android:textAllCaps="false"
+                        android:textColor="#E5E7EB"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/webViewContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="240dp"
+                    android:background="@drawable/input_bg"
+                    android:padding="2dp">
+
+                    <WebView
+                        android:id="@+id/webView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+                </FrameLayout>
             </LinearLayout>
 
             <!-- 2. Verification Code Card -->
@@ -228,7 +263,7 @@
                         android:layout_marginEnd="8dp"
                         android:layout_weight="1.3"
                         android:background="@drawable/input_bg"
-                        android:hint="Email / Challenge Code"
+                        android:hint="Email / Verification Code"
                         android:inputType="text"
                         android:paddingHorizontal="12dp"
                         android:textColor="#F9FAFB"
