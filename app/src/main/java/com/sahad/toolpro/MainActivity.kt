@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
 
     private lateinit var etVerifCode: EditText
+    private lateinit var btnPasteCode: Button
     private lateinit var btnSubmitCode: Button
 
     private lateinit var et2faPassword: EditText
@@ -226,7 +227,7 @@ class MainActivity : AppCompatActivity() {
             var txt = (document.body.innerText || '').toLowerCase();
             return txt.indexOf('something went wrong') !== -1 || txt.indexOf('try again later') !== -1;
         }
-        function extractQrDataUrl() {
+        function extractQrDataUrl(allowSvg) {
             var imgs = document.querySelectorAll('img');
             for (var i = 0; i < imgs.length; i++) {
                 var img = imgs[i];
@@ -262,12 +263,14 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            var svgs = document.querySelectorAll('svg');
-            for (var k = 0; k < svgs.length; k++) {
-                var sr = svgs[k].getBoundingClientRect();
-                if (sr.width >= 90 && sr.height >= 90) {
-                    try { svgs[k].scrollIntoView({ block: 'end', inline: 'center' }); } catch(e) {}
-                    return { found: true, dataUrl: '' };
+            if (allowSvg) {
+                var svgs = document.querySelectorAll('svg');
+                for (var k = 0; k < svgs.length; k++) {
+                    var sr = svgs[k].getBoundingClientRect();
+                    if (sr.width >= 100 && sr.height >= 100) {
+                        try { svgs[k].scrollIntoView({ block: 'end', inline: 'center' }); } catch(e) {}
+                        return { found: true, dataUrl: '' };
+                    }
                 }
             }
             return { found: false, dataUrl: '' };
@@ -333,6 +336,7 @@ class MainActivity : AppCompatActivity() {
         tvLog = findViewById(R.id.tvLog)
 
         etVerifCode = findViewById(R.id.etVerifCode)
+        btnPasteCode = findViewById(R.id.btnPasteCode)
         btnSubmitCode = findViewById(R.id.btnSubmitCode)
 
         et2faPassword = findViewById(R.id.et2faPassword)
@@ -482,6 +486,22 @@ class MainActivity : AppCompatActivity() {
                 loopTicks = 0
                 webView.loadUrl("https://x.com/i/flow/login")
                 scheduleNextStep(2200)
+            }
+        }
+
+        btnPasteCode.setOnClickListener {
+            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cb.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                val pasted = clip.getItemAt(0).coerceToText(this).toString().trim()
+                if (pasted.isNotEmpty()) {
+                    etVerifCode.setText(pasted)
+                    toast("Code pasted!")
+                } else {
+                    toast("Clipboard is empty!")
+                }
+            } else {
+                toast("Nothing in clipboard!")
             }
         }
 
@@ -905,8 +925,8 @@ class MainActivity : AppCompatActivity() {
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
-                        if (hasCantScanOnPage() || extractQrDataUrl().found) return { status: 'qr_screen' };
                         if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
+                        if (hasCantScanOnPage() || extractQrDataUrl(false).found) return { status: 'qr_screen' };
                         var codeInp = findCodeInput();
                         if (codeInp) return { status: 'code_screen' };
                         var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
@@ -968,7 +988,6 @@ class MainActivity : AppCompatActivity() {
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
-                        if (hasCantScanOnPage() || extractQrDataUrl().found) return { status: 'qr_screen' };
                         if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
                         var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
                         if (passInp && isVisible(passInp)) {
@@ -995,6 +1014,7 @@ class MainActivity : AppCompatActivity() {
                         if (clickSendCodeExact()) {
                             return { status: 'send_code_clicked' };
                         }
+                        if (hasCantScanOnPage() || extractQrDataUrl(false).found) return { status: 'qr_screen' };
                         if (!document.querySelector('[role="dialog"]')) {
                             clickSmallText(['authentication app']);
                         }
@@ -1072,7 +1092,7 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                         }
-                        var qrInfo = extractQrDataUrl();
+                        var qrInfo = extractQrDataUrl(true);
                         if (qrInfo.found) {
                             return { status: 'qr_image', dataUrl: qrInfo.dataUrl };
                         }
@@ -1169,31 +1189,48 @@ class MainActivity : AppCompatActivity() {
                 val js = """
                     (function() {
                         $reactHelpersJs
-                        if (clickButtonExactOrMatch(['done', 'got it', 'close'])) {
-                            return { status: 'done' };
-                        }
+                        var totpInp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"], input[inputmode="numeric"]');
                         var txt = (document.body.innerText || '').toLowerCase();
-                        if (txt.indexOf("you're all set") !== -1 || txt.indexOf("backup code") !== -1) {
+                        if (totpInp && isVisible(totpInp)) {
+                            if (txt.indexOf('incorrect') !== -1 || txt.indexOf('invalid') !== -1 || txt.indexOf('wrong') !== -1 || txt.indexOf('expired') !== -1) {
+                                return { status: 'totp_retry' };
+                            }
+                            clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'submit']);
+                            return { status: 'waiting' };
+                        }
+                        if (clickButtonExactOrMatch(['done', 'got it', 'finish', 'close'])) {
                             return { status: 'done' };
                         }
-                        clickButtonExactOrMatch(['confirm', 'verify', 'submit']);
+                        if (txt.indexOf("you're all set") !== -1 || txt.indexOf("you’re all set") !== -1 ||
+                            txt.indexOf("backup code") !== -1 || txt.indexOf("additional methods") !== -1 ||
+                            txt.indexOf("two-factor authentication is on") !== -1 ||
+                            document.querySelector('input[type="checkbox"]:checked')) {
+                            return { status: 'done' };
+                        }
                         return { status: 'waiting' };
                     })();
                 """.trimIndent()
                 evalJs(js) { obj ->
-                    if (obj?.optString("status") == "done") {
-                        appendLog("🎉 2FA Setup Completed!")
-                        extractCookiesNow()
-                        if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
-                            copyToClipboard("X Cookies", extractedCookies)
-                            appendLog("📋 Cookies auto-copied to clipboard!")
-                            autoCopiedCookies = true
+                    when (obj?.optString("status")) {
+                        "done" -> {
+                            appendLog("🎉 2FA Setup Completed!")
+                            extractCookiesNow()
+                            if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
+                                copyToClipboard("X Cookies", extractedCookies)
+                                appendLog("📋 Cookies auto-copied to clipboard!")
+                                autoCopiedCookies = true
+                            }
+                            stopAutomation()
                         }
-                        stopAutomation()
-                    } else {
-                        extractCookiesNow()
-                        heartbeatLog("⏳ Waiting for Done/Confirmation...")
-                        scheduleNextStep(2000)
+                        "totp_retry" -> {
+                            appendLog("⚠️ TOTP rejected, retrying with fresh code...")
+                            currentState = FlowState.TFA_SUBMIT_TOTP
+                            scheduleNextStep(1000)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for 2FA completion...")
+                            scheduleNextStep(1800)
+                        }
                     }
                 }
             }
