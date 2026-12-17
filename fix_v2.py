@@ -1,0 +1,1357 @@
+import os
+
+path = os.path.expanduser("~/SahadToolAPK/app/src/main/java/com/sahad/toolpro/MainActivity.kt")
+
+main_kt = r'''package com.sahad.toolpro
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.View
+import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var tvHeader: TextView
+    private lateinit var btnToggleBrowser: Button
+    private lateinit var webViewContainer: FrameLayout
+    private lateinit var webView: WebView
+
+    private lateinit var etEmail: EditText
+    private lateinit var etUsername: EditText
+    private lateinit var etPassword: EditText
+    private lateinit var btnStartLogin: Button
+    private lateinit var btnStop: Button
+    private lateinit var btnClearSession: Button
+
+    private lateinit var logScrollView: ScrollView
+    private lateinit var tvLog: TextView
+
+    private lateinit var etVerifCode: EditText
+    private lateinit var btnSubmitCode: Button
+
+    private lateinit var et2faPassword: EditText
+    private lateinit var btnStart2fa: Button
+    private lateinit var etSecretKey: EditText
+    private lateinit var btnGenTotp: Button
+
+    private lateinit var tvTotpKeyDisplay: TextView
+    private lateinit var btnCopyKey: Button
+
+    private lateinit var tvCookiesDisplay: TextView
+    private lateinit var btnCopyCookies: Button
+    private lateinit var btnSaveFile: Button
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var browserVisible = true
+    private var isRunning = false
+    private var stepRunnable: Runnable? = null
+
+    private enum class FlowState {
+        IDLE,
+        LOGIN_WAIT_USER_INPUT,
+        LOGIN_CLICK_NEXT,
+        LOGIN_WAIT_NEXT_SCREEN,
+        LOGIN_CLICK_SIGN_IN,
+        LOGIN_WAIT_HOME,
+        TFA_CLICK_AUTH_APP,
+        TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED,
+        TFA_WAIT_CANT_SCAN,
+        TFA_EXTRACT_KEY_AND_NEXT,
+        TFA_SUBMIT_TOTP,
+        TFA_WAIT_DONE
+    }
+
+    private var currentState = FlowState.IDLE
+    private var isEmailLoginMode = false
+    private var waitingFor2faCode = false
+    private var autoCopiedKey = false
+    private var autoCopiedCookies = false
+    private var loopTicks = 0
+    private var extractedKey = ""
+    private var extractedCookies = ""
+
+    private val blockedCookies = setOf("IDE", "__cuid", "NID", "__cf_bm")
+
+    private val reactHelpersJs = """
+        function isVisible(el) {
+            if (!el) return false;
+            var r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        }
+        function setReactVal(el, val) {
+            if (!el) return false;
+            el.focus();
+            var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+            if (desc && desc.set) {
+                desc.set.call(el, val);
+            } else {
+                el.value = val;
+            }
+            try {
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: val }));
+            } catch(e) {
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            if (el.value !== val) {
+                try {
+                    el.select();
+                    document.execCommand('insertText', false, val);
+                } catch(e) {}
+            }
+            return el.value.length > 0;
+        }
+        function pressEnter(el) {
+            if (!el) return;
+            ['keydown', 'keypress', 'keyup'].forEach(function(type) {
+                el.dispatchEvent(new KeyboardEvent(type, {
+                    key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true
+                }));
+            });
+        }
+        function clickAction(el) {
+            if (!el) return false;
+            try { el.scrollIntoView({ block: 'center' }); } catch(e) {}
+            ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(ev) {
+                try {
+                    el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, view: window }));
+                } catch(e) {}
+            });
+            try { el.click(); } catch(e) {}
+            return true;
+        }
+        function clickButtonExactOrMatch(texts) {
+            var els = Array.prototype.slice.call(
+                document.querySelectorAll('button, [role="button"], input[type="submit"], a')
+            ).filter(function(el) {
+                return isVisible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+            });
+            for (var j = 0; j < texts.length; j++) {
+                for (var i = 0; i < els.length; i++) {
+                    var t = (els[i].innerText || els[i].value || els[i].textContent || '').trim().toLowerCase();
+                    if (t === texts[j]) return clickAction(els[i]);
+                }
+            }
+            for (var j = 0; j < texts.length; j++) {
+                for (var i = 0; i < els.length; i++) {
+                    var t = (els[i].innerText || els[i].value || els[i].textContent || '').trim().toLowerCase();
+                    if (t.length < 40 && t.indexOf(texts[j]) !== -1) return clickAction(els[i]);
+                }
+            }
+            return false;
+        }
+        function clickSendCodeExact() {
+            var els = Array.prototype.slice.call(
+                document.querySelectorAll('a, button, [role="button"], [role="link"], span')
+            ).filter(function(el) {
+                return isVisible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+            });
+            for (var i = 0; i < els.length; i++) {
+                var t = (els[i].innerText || els[i].textContent || '').trim().toLowerCase();
+                if (t === 'send code' || t === 'send email') {
+                    var target = els[i].closest('a, button, [role="button"], [role="link"]') || els[i];
+                    clickAction(els[i]);
+                    if (target !== els[i]) clickAction(target);
+                    return true;
+                }
+            }
+            return false;
+        }
+        function clickSmallText(texts) {
+            var els = Array.prototype.slice.call(
+                document.querySelectorAll('a, button, [role="button"], [role="link"], span, label, p, div')
+            ).filter(function(el) {
+                return isVisible(el);
+            });
+            els.sort(function(a, b) {
+                return (a.innerText || '').length - (b.innerText || '').length;
+            });
+            for (var j = 0; j < texts.length; j++) {
+                for (var i = 0; i < els.length; i++) {
+                    var t = (els[i].innerText || els[i].textContent || '').trim().toLowerCase();
+                    if (t.length > 0 && t.length < 65 && t.indexOf(texts[j]) !== -1) {
+                        var target = els[i].closest('a, button, [role="button"], [role="link"]') || els[i];
+                        clickAction(els[i]);
+                        if (target !== els[i]) clickAction(target);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        function hasCantScanOnPage() {
+            var txt = (document.body.innerText || '').toLowerCase();
+            return txt.indexOf("can't scan") !== -1 || txt.indexOf("can’t scan") !== -1 || txt.indexOf("cant scan") !== -1;
+        }
+        function hasXError() {
+            var txt = (document.body.innerText || '').toLowerCase();
+            return txt.indexOf('something went wrong') !== -1 || txt.indexOf('try again later') !== -1;
+        }
+        function findCodeInput() {
+            var selectors = [
+                'input[data-testid="ocfEnterTextTextInput"]',
+                'input[name="verfication_code"]',
+                'input[name="verification_code"]',
+                'input[name="code"]',
+                'input[autocomplete="one-time-code"]',
+                'input[inputmode="numeric"]',
+                'input[id*="code"]',
+                'input[id*="otp"]'
+            ];
+            for (var i = 0; i < selectors.length; i++) {
+                var el = document.querySelector(selectors[i]);
+                if (el && isVisible(el)) return el;
+            }
+            var bodyTxt = (document.body.innerText || '').toLowerCase();
+            if (bodyTxt.indexOf('code') !== -1 || bodyTxt.indexOf('verify') !== -1 ||
+                bodyTxt.indexOf('sent') !== -1 || bodyTxt.indexOf('email') !== -1 ||
+                bodyTxt.indexOf('confirm') !== -1) {
+                var anyInputs = document.querySelectorAll('input[type="text"], input[type="tel"], input[type="number"], input:not([type])');
+                for (var k = 0; k < anyInputs.length; k++) {
+                    var inp = anyInputs[k];
+                    var idStr = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.autocomplete || '')).toLowerCase();
+                    if (isVisible(inp) && idStr.indexOf('username') === -1 && idStr.indexOf('email') === -1 && inp.type !== 'password') {
+                        return inp;
+                    }
+                }
+            }
+            return null;
+        }
+    """.trimIndent()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(R.layout.activity_main)
+
+        bindViews()
+        applyHeaderGradient()
+        setupWebView()
+        setupListeners()
+    }
+
+    private fun bindViews() {
+        tvHeader = findViewById(R.id.tvHeader)
+        btnToggleBrowser = findViewById(R.id.btnToggleBrowser)
+        webViewContainer = findViewById(R.id.webViewContainer)
+        webView = findViewById(R.id.webView)
+
+        etEmail = findViewById(R.id.etEmail)
+        etUsername = findViewById(R.id.etUsername)
+        etPassword = findViewById(R.id.etPassword)
+        btnStartLogin = findViewById(R.id.btnStartLogin)
+        btnStop = findViewById(R.id.btnStop)
+        btnClearSession = findViewById(R.id.btnClearSession)
+
+        logScrollView = findViewById(R.id.logScrollView)
+        tvLog = findViewById(R.id.tvLog)
+
+        etVerifCode = findViewById(R.id.etVerifCode)
+        btnSubmitCode = findViewById(R.id.btnSubmitCode)
+
+        et2faPassword = findViewById(R.id.et2faPassword)
+        btnStart2fa = findViewById(R.id.btnStart2fa)
+        etSecretKey = findViewById(R.id.etSecretKey)
+        btnGenTotp = findViewById(R.id.btnGenTotp)
+
+        tvTotpKeyDisplay = findViewById(R.id.tvTotpKeyDisplay)
+        btnCopyKey = findViewById(R.id.btnCopyKey)
+
+        tvCookiesDisplay = findViewById(R.id.tvCookiesDisplay)
+        btnCopyCookies = findViewById(R.id.btnCopyCookies)
+        btnSaveFile = findViewById(R.id.btnSaveFile)
+    }
+
+    private fun applyHeaderGradient() {
+        tvHeader.post {
+            val width = tvHeader.paint.measureText(tvHeader.text.toString())
+            val shader = LinearGradient(
+                0f, 0f, width, 0f,
+                intArrayOf(
+                    Color.parseColor("#38BDF8"),
+                    Color.parseColor("#34D399"),
+                    Color.parseColor("#FBBF24")
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            tvHeader.paint.shader = shader
+            tvHeader.invalidate()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun setupWebView() {
+        val realUa = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            userAgentString = realUa
+        }
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(webView, true)
+
+        webView.setOnTouchListener { v, _ ->
+            v.parent.requestDisallowInterceptTouchEvent(true)
+            false
+        }
+
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (!url.isNullOrEmpty() && isRunning) {
+                    appendLog("🌐 Loaded: ${url.take(55)}")
+                }
+            }
+        }
+    }
+
+    private fun setupListeners() {
+        btnToggleBrowser.setOnClickListener {
+            browserVisible = !browserVisible
+            val lp = webViewContainer.layoutParams
+            if (browserVisible) {
+                lp.height = (240 * resources.displayMetrics.density).toInt()
+                btnToggleBrowser.text = "🙈 Hide"
+            } else {
+                lp.height = 1
+                btnToggleBrowser.text = "👁️ Show"
+            }
+            webViewContainer.layoutParams = lp
+        }
+
+        btnStop.setOnClickListener {
+            if (isRunning) {
+                stopAutomation()
+                appendLog("🛑 Automation stopped by user.")
+            } else {
+                toast("Already stopped")
+            }
+        }
+
+        btnClearSession.setOnClickListener {
+            stopAutomation()
+            waitingFor2faCode = false
+            autoCopiedKey = false
+            autoCopiedCookies = false
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            webView.clearCache(true)
+            webView.loadUrl("about:blank")
+            extractedKey = ""
+            extractedCookies = ""
+            tvTotpKeyDisplay.text = "Not extracted yet"
+            tvCookiesDisplay.text = "No cookies extracted yet"
+            etSecretKey.setText("")
+            tvLog.text = ""
+            appendLog("🧹 Session, storage & cookies cleared.")
+        }
+
+        btnStartLogin.setOnClickListener {
+            val email = etEmail.text.toString().trim()
+            val user = etUsername.text.toString().trim()
+            val pass = etPassword.text.toString()
+
+            if (email.isEmpty() && user.isEmpty()) {
+                toast("Email অথবা Username দিন!")
+                return@setOnClickListener
+            }
+            if (pass.isEmpty()) {
+                toast("Password দিন!")
+                return@setOnClickListener
+            }
+
+            stopAutomation()
+            waitingFor2faCode = false
+            autoCopiedKey = false
+            autoCopiedCookies = false
+            isEmailLoginMode = email.isNotEmpty()
+            tvLog.text = ""
+            extractedKey = ""
+            extractedCookies = ""
+            tvTotpKeyDisplay.text = "Not extracted yet"
+            tvCookiesDisplay.text = "Waiting..."
+
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+                webView.clearCache(true)
+                val modeStr = if (isEmailLoginMode) "Email Mode" else "Username Mode"
+                appendLog("🚀 Starting X Login ($modeStr)...")
+                isRunning = true
+                currentState = FlowState.LOGIN_WAIT_USER_INPUT
+                loopTicks = 0
+                webView.loadUrl("https://x.com/i/flow/login")
+                scheduleNextStep(2200)
+            }
+        }
+
+        btnSubmitCode.setOnClickListener {
+            val code = etVerifCode.text.toString().trim()
+            if (code.isEmpty()) {
+                toast("Verification Code লিখুন!")
+                return@setOnClickListener
+            }
+            appendLog("📩 Submitting Verification Code...")
+            val safeCode = JSONObject.quote(code)
+            val js = """
+                (function() {
+                    $reactHelpersJs
+                    var inp = findCodeInput();
+                    if (!inp) {
+                        inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"]');
+                    }
+                    if (!inp || !isVisible(inp)) return { ok: false };
+                    setReactVal(inp, $safeCode);
+                    setTimeout(function() {
+                        if (!clickButtonExactOrMatch(['next', 'continue', 'verify', 'submit', 'confirm'])) {
+                            pressEnter(inp);
+                        }
+                    }, 500);
+                    return { ok: true };
+                })();
+            """.trimIndent()
+            evalJs(js) { obj ->
+                if (obj?.optBoolean("ok") == true) {
+                    appendLog("✅ Verification code submitted.")
+                    etVerifCode.setText("")
+                    isRunning = true
+                    loopTicks = 0
+                    if (waitingFor2faCode) {
+                        waitingFor2faCode = false
+                        currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
+                    } else {
+                        currentState = FlowState.LOGIN_WAIT_HOME
+                    }
+                    scheduleNextStep(2500)
+                } else {
+                    appendLog("⚠️ Code input box not found on page.")
+                }
+            }
+        }
+
+        btnStart2fa.setOnClickListener {
+            start2faFlow()
+        }
+
+        btnGenTotp.setOnClickListener {
+            val key = etSecretKey.text.toString().trim()
+            if (key.isEmpty()) {
+                toast("2FA Secret Key দিন!")
+                return@setOnClickListener
+            }
+            val totp = TotpHelper.generateTotp(key)
+            if (totp.isEmpty()) {
+                toast("Invalid Secret Key!")
+                return@setOnClickListener
+            }
+            appendLog("⚡ Generated TOTP: $totp")
+            submitTotpCode(totp)
+        }
+
+        btnCopyKey.setOnClickListener {
+            val key = tvTotpKeyDisplay.text.toString()
+            if (key.isNotEmpty() && key != "Not extracted yet") {
+                copyToClipboard("2FA Key", key)
+            } else {
+                toast("No 2FA Key to copy")
+            }
+        }
+
+        btnCopyCookies.setOnClickListener {
+            extractCookiesNow()
+            if (extractedCookies.isNotEmpty()) {
+                copyToClipboard("X Cookies", extractedCookies)
+            } else {
+                toast("No cookies found yet")
+            }
+        }
+
+        btnSaveFile.setOnClickListener {
+            extractCookiesNow()
+            saveFilesToDownloads()
+        }
+    }
+
+    private fun start2faFlow() {
+        stopAutomation()
+        waitingFor2faCode = false
+        autoCopiedKey = false
+        autoCopiedCookies = false
+        appendLog("🔐 Navigating to 2FA Setup...")
+        isRunning = true
+        currentState = FlowState.TFA_CLICK_AUTH_APP
+        loopTicks = 0
+        webView.loadUrl("https://x.com/settings/account/login_verification")
+        scheduleNextStep(2500)
+    }
+
+    private fun stopAutomation() {
+        isRunning = false
+        currentState = FlowState.IDLE
+        stepRunnable?.let { handler.removeCallbacks(it) }
+        stepRunnable = null
+    }
+
+    private fun scheduleNextStep(delayMs: Long) {
+        stepRunnable?.let { handler.removeCallbacks(it) }
+        if (!isRunning) return
+        val r = Runnable { runAutomationStep() }
+        stepRunnable = r
+        handler.postDelayed(r, delayMs)
+    }
+
+    private fun heartbeatLog(msg: String) {
+        loopTicks++
+        if (loopTicks == 1 || loopTicks % 5 == 0) {
+            appendLog("$msg (#$loopTicks)")
+        }
+    }
+
+    private fun runAutomationStep() {
+        if (!isRunning) return
+
+        when (currentState) {
+            FlowState.LOGIN_WAIT_USER_INPUT -> {
+                webView.requestFocus()
+                val loginId = etEmail.text.toString().trim().ifEmpty { etUsername.text.toString().trim() }
+                val safeId = JSONObject.quote(loginId)
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        var inp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
+                        if (!inp || !isVisible(inp)) return { status: 'waiting' };
+                        if (setReactVal(inp, $safeId) && inp.value.length > 0) {
+                            return { status: 'filled' };
+                        }
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X Error: 'Something went wrong'. Please wait a moment and retry.")
+                            stopAutomation()
+                        }
+                        "filled" -> {
+                            appendLog("✏️ Input filled. Clicking Continue/Next...")
+                            currentState = FlowState.LOGIN_CLICK_NEXT
+                            loopTicks = 0
+                            scheduleNextStep(700)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for Email/Username box...")
+                            scheduleNextStep(1500)
+                        }
+                    }
+                }
+            }
+
+            FlowState.LOGIN_CLICK_NEXT -> {
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        var passInp = document.querySelector('input[name="password"], input[type="password"]');
+                        if (passInp && isVisible(passInp)) return { status: 'moved_to_password' };
+                        var codeInp = findCodeInput();
+                        if (codeInp && !document.querySelector('#jf-input-username_or_email')) {
+                            return { status: 'moved_to_code' };
+                        }
+                        var clicked = clickButtonExactOrMatch(['continue', 'next', 'পরবর্তী', 'চালিয়ে যান', 'forward']);
+                        if (!clicked) {
+                            var sub = document.querySelector('button[type="submit"]:not([disabled])');
+                            if (sub && isVisible(sub)) clicked = clickAction(sub);
+                        }
+                        if (!clicked) {
+                            var inp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
+                            if (inp) pressEnter(inp);
+                        }
+                        return { status: clicked ? 'clicked' : 'enter_sent' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "moved_to_password", "moved_to_code" -> {
+                            currentState = FlowState.LOGIN_WAIT_NEXT_SCREEN
+                            loopTicks = 0
+                            scheduleNextStep(500)
+                        }
+                        else -> {
+                            heartbeatLog("➡️ Clicking Continue/Next...")
+                            currentState = FlowState.LOGIN_WAIT_NEXT_SCREEN
+                            scheduleNextStep(1800)
+                        }
+                    }
+                }
+            }
+
+            FlowState.LOGIN_WAIT_NEXT_SCREEN -> {
+                val cookies = getRawCookies()
+                val url = webView.url ?: ""
+                if (cookies.contains("auth_token=") || url.contains("/home")) {
+                    appendLog("🎉 Login successful!")
+                    extractCookiesNow()
+                    start2faFlow()
+                    return
+                }
+
+                webView.requestFocus()
+                val pass = etPassword.text.toString()
+                val userFallback = etUsername.text.toString().trim()
+                val safePass = JSONObject.quote(pass)
+                val safeUser = JSONObject.quote(userFallback)
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        var passInp = document.querySelector('input[name="password"], input[type="password"]');
+                        if (passInp && isVisible(passInp)) {
+                            if (setReactVal(passInp, $safePass) && passInp.value.length > 0) {
+                                return { status: 'password_filled' };
+                            }
+                            return { status: 'waiting' };
+                        }
+                        var userInp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
+                        if (userInp && isVisible(userInp)) {
+                            return { status: 'still_on_user_screen' };
+                        }
+                        var codeInp = findCodeInput();
+                        if (codeInp) {
+                            var bodyText = (document.body.innerText || '').toLowerCase();
+                            if (!$isEmailLoginMode && (bodyText.indexOf('phone') !== -1 || bodyText.indexOf('username') !== -1) && $safeUser.length > 0) {
+                                setReactVal(codeInp, $safeUser);
+                                setTimeout(function() { clickButtonExactOrMatch(['next', 'continue']); }, 500);
+                                return { status: 'username_challenge_auto' };
+                            }
+                            return { status: 'code_requested' };
+                        }
+                        if (clickSendCodeExact()) {
+                            return { status: 'send_code_clicked' };
+                        }
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X Error: 'Something went wrong'. Please wait a moment and retry.")
+                            stopAutomation()
+                        }
+                        "password_filled" -> {
+                            appendLog("🔑 Password filled. Clicking Log in...")
+                            currentState = FlowState.LOGIN_CLICK_SIGN_IN
+                            loopTicks = 0
+                            scheduleNextStep(700)
+                        }
+                        "username_challenge_auto" -> {
+                            appendLog("🛡️ Username challenge auto-filled.")
+                            loopTicks = 0
+                            scheduleNextStep(2000)
+                        }
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                            loopTicks = 0
+                            scheduleNextStep(3000)
+                        }
+                        "code_requested" -> {
+                            appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
+                            waitingFor2faCode = false
+                            isRunning = false
+                        }
+                        "still_on_user_screen" -> {
+                            currentState = FlowState.LOGIN_CLICK_NEXT
+                            scheduleNextStep(900)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for next screen...")
+                            scheduleNextStep(1500)
+                        }
+                    }
+                }
+            }
+
+            FlowState.LOGIN_CLICK_SIGN_IN -> {
+                webView.requestFocus()
+                val pass = etPassword.text.toString()
+                val safePass = JSONObject.quote(pass)
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        var passInp = document.querySelector('input[name="password"], input[type="password"]');
+                        if (!passInp || !isVisible(passInp)) {
+                            return { status: 'already_advanced' };
+                        }
+                        if (!passInp.value || passInp.value.length === 0) {
+                            setReactVal(passInp, $safePass);
+                            return { status: 'refilled' };
+                        }
+                        var btn = document.querySelector('[data-testid="LoginForm_Login_Button"]');
+                        var clicked = false;
+                        if (btn && isVisible(btn) && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                            clicked = clickAction(btn);
+                        } else {
+                            clicked = clickButtonExactOrMatch(['log in', 'sign in', 'continue', 'next', 'submit', 'লগ ইন']);
+                        }
+                        if (!clicked) {
+                            var sub = document.querySelector('button[type="submit"]:not([disabled])');
+                            if (sub && isVisible(sub)) clicked = clickAction(sub);
+                        }
+                        if (!clicked) {
+                            pressEnter(passInp);
+                            return { status: 'enter_sent' };
+                        }
+                        return { status: 'clicked' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X Error: 'Something went wrong'. Wait a moment and retry.")
+                            stopAutomation()
+                        }
+                        "already_advanced" -> {
+                            currentState = FlowState.LOGIN_WAIT_HOME
+                            loopTicks = 0
+                            scheduleNextStep(500)
+                        }
+                        "refilled" -> {
+                            appendLog("🔑 Password box was empty, refilling...")
+                            scheduleNextStep(800)
+                        }
+                        "clicked" -> {
+                            heartbeatLog("🚀 Clicked Log in...")
+                            currentState = FlowState.LOGIN_WAIT_HOME
+                            scheduleNextStep(2500)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for Log in button to enable...")
+                            scheduleNextStep(1200)
+                        }
+                    }
+                }
+            }
+
+            FlowState.LOGIN_WAIT_HOME -> {
+                val cookies = getRawCookies()
+                val url = webView.url ?: ""
+                if (cookies.contains("auth_token=") || url.contains("/home")) {
+                    appendLog("🎉 Login successful!")
+                    extractCookiesNow()
+                    start2faFlow()
+                } else {
+                    val js = """
+                        (function() {
+                            $reactHelpersJs
+                            if (hasXError()) return { status: 'x_error' };
+                            var passInp = document.querySelector('input[name="password"], input[type="password"]');
+                            if (passInp && isVisible(passInp)) return { status: 'still_on_password' };
+                            var codeInp = findCodeInput();
+                            if (codeInp) {
+                                var txt = (document.body.innerText || '').toLowerCase();
+                                if (txt.indexOf('invalid') !== -1 || txt.indexOf('incorrect') !== -1 || txt.indexOf('wrong') !== -1) {
+                                    return { status: 'invalid_code' };
+                                }
+                                if (!codeInp.value || codeInp.value.length === 0) {
+                                    return { status: 'code_requested' };
+                                }
+                                return { status: 'code_processing' };
+                            }
+                            if (clickSendCodeExact()) {
+                                return { status: 'send_code_clicked' };
+                            }
+                            return { status: 'waiting' };
+                        })();
+                    """.trimIndent()
+                    evalJs(js) { obj ->
+                        when (obj?.optString("status")) {
+                            "x_error" -> {
+                                appendLog("⚠️ X Error: 'Something went wrong'. Wait a moment and retry.")
+                                stopAutomation()
+                            }
+                            "still_on_password" -> {
+                                currentState = FlowState.LOGIN_CLICK_SIGN_IN
+                                scheduleNextStep(1000)
+                            }
+                            "send_code_clicked" -> {
+                                appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                                scheduleNextStep(3000)
+                            }
+                            "invalid_code" -> {
+                                appendLog("❌ X says invalid/incorrect code! Please enter the latest code & tap Submit Code.")
+                                waitingFor2faCode = false
+                                isRunning = false
+                            }
+                            "code_requested" -> {
+                                appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
+                                waitingFor2faCode = false
+                                isRunning = false
+                            }
+                            "code_processing" -> {
+                                heartbeatLog("⏳ Verifying login code...")
+                                scheduleNextStep(2000)
+                            }
+                            else -> {
+                                heartbeatLog("⏳ Waiting for Login to complete...")
+                                scheduleNextStep(1800)
+                            }
+                        }
+                    }
+                }
+            }
+
+            FlowState.TFA_CLICK_AUTH_APP -> {
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        if (hasCantScanOnPage()) return { status: 'qr_screen' };
+                        if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
+                        var codeInp = findCodeInput();
+                        if (codeInp) return { status: 'code_screen' };
+                        var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
+                        if (passInp && isVisible(passInp)) return { status: 'password_screen' };
+                        if (clickSendCodeExact()) return { status: 'send_code_clicked' };
+                        var cb = document.querySelector('input[type="checkbox"]');
+                        if (cb && cb.checked) return { status: 'already_checked' };
+                        if (clickSmallText(['authentication app'])) return { status: 'clicked' };
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X showed 'Oops, something went wrong'. Tap OK in WebView, wait 1 min & tap Start 2FA Setup.")
+                            stopAutomation()
+                        }
+                        "clicked", "already_checked" -> {
+                            appendLog("✅ Clicked Authentication app.")
+                            currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
+                            loopTicks = 0
+                            scheduleNextStep(2200)
+                        }
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                            currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
+                            loopTicks = 0
+                            scheduleNextStep(3000)
+                        }
+                        "password_screen", "code_screen" -> {
+                            currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
+                            loopTicks = 0
+                            scheduleNextStep(500)
+                        }
+                        "get_started_clicked" -> {
+                            appendLog("🚀 Clicked Get Started.")
+                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            loopTicks = 0
+                            scheduleNextStep(2500)
+                        }
+                        "qr_screen" -> {
+                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            loopTicks = 0
+                            scheduleNextStep(1000)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Looking for Authentication app...")
+                            scheduleNextStep(2000)
+                        }
+                    }
+                }
+            }
+
+            FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED -> {
+                webView.requestFocus()
+                val pass = et2faPassword.text.toString().ifEmpty { etPassword.text.toString() }
+                val safePass = JSONObject.quote(pass)
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        if (hasCantScanOnPage()) return { status: 'cant_scan_screen' };
+                        if (clickButtonExactOrMatch(['get started'])) return { status: 'get_started_clicked' };
+                        var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
+                        if (passInp && isVisible(passInp)) {
+                            if (!passInp.value || passInp.value.length === 0) {
+                                setReactVal(passInp, $safePass);
+                                return { status: 'password_filled' };
+                            }
+                            if (!clickButtonExactOrMatch(['confirm', 'next', 'continue', 'verify', 'submit'])) {
+                                pressEnter(passInp);
+                            }
+                            return { status: 'password_submitted' };
+                        }
+                        var codeInp = findCodeInput();
+                        if (codeInp) {
+                            var txt = (document.body.innerText || '').toLowerCase();
+                            if (txt.indexOf('invalid') !== -1 || txt.indexOf('incorrect') !== -1 || txt.indexOf('wrong') !== -1) {
+                                return { status: 'invalid_code' };
+                            }
+                            if (!codeInp.value || codeInp.value.length === 0) {
+                                return { status: 'code_requested' };
+                            }
+                            return { status: 'code_processing' };
+                        }
+                        if (clickSendCodeExact()) {
+                            return { status: 'send_code_clicked' };
+                        }
+                        if (!document.querySelector('[role="dialog"]')) {
+                            clickSmallText(['authentication app']);
+                        }
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X showed 'Oops, something went wrong'. Tap OK in WebView, wait 1 min & tap Start 2FA Setup.")
+                            stopAutomation()
+                        }
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                            loopTicks = 0
+                            scheduleNextStep(3000)
+                        }
+                        "password_filled" -> {
+                            appendLog("🔑 2FA password filled. Clicking Confirm...")
+                            scheduleNextStep(800)
+                        }
+                        "password_submitted" -> {
+                            heartbeatLog("🔑 2FA password submitted. Waiting...")
+                            scheduleNextStep(2000)
+                        }
+                        "invalid_code" -> {
+                            appendLog("❌ X says invalid/incorrect 2FA code! Enter latest code & tap Submit Code.")
+                            waitingFor2faCode = true
+                            isRunning = false
+                        }
+                        "code_requested" -> {
+                            appendLog("⏳ 2FA Verification code requested! Enter code below & tap Submit Code.")
+                            waitingFor2faCode = true
+                            isRunning = false
+                        }
+                        "code_processing" -> {
+                            heartbeatLog("⏳ Submitting 2FA code...")
+                            scheduleNextStep(2000)
+                        }
+                        "get_started_clicked" -> {
+                            appendLog("🚀 Clicked Get Started. Waiting for QR page...")
+                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            loopTicks = 0
+                            scheduleNextStep(2500)
+                        }
+                        "cant_scan_screen" -> {
+                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            loopTicks = 0
+                            scheduleNextStep(1000)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for Send Code / Password / Code / Get Started...")
+                            scheduleNextStep(2000)
+                        }
+                    }
+                }
+            }
+
+            FlowState.TFA_WAIT_CANT_SCAN -> {
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasXError()) return { status: 'x_error' };
+                        if (hasCantScanOnPage()) {
+                            clickSmallText(["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan", "trouble scanning"]);
+                            return { status: 'clicking_cant_scan' };
+                        }
+                        var otpLink = document.querySelector('a[href*="otpauth://"]');
+                        if (otpLink) return { status: 'ready_for_key' };
+                        var bodyTxt = (document.body.innerText || '').toLowerCase();
+                        if (bodyTxt.indexOf('enter this') !== -1 || bodyTxt.indexOf('text code') !== -1 || bodyTxt.indexOf('secret') !== -1 || bodyTxt.indexOf('authentication app') === -1) {
+                            var leaf = document.querySelectorAll('span, code, p, strong, b, div');
+                            for (var i = 0; i < leaf.length; i++) {
+                                if (leaf[i].children.length === 0) {
+                                    var clean = (leaf[i].innerText || '').trim().replace(/\s+/g, '');
+                                    if (/^[A-Z2-7]{16,32}$/.test(clean) && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(clean)) {
+                                        return { status: 'ready_for_key' };
+                                    }
+                                }
+                            }
+                        }
+                        clickButtonExactOrMatch(['get started']);
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "x_error" -> {
+                            appendLog("⚠️ X Error on QR page. Tap OK & retry Start 2FA Setup.")
+                            stopAutomation()
+                        }
+                        "ready_for_key" -> {
+                            appendLog("✅ Secret key page opened!")
+                            currentState = FlowState.TFA_EXTRACT_KEY_AND_NEXT
+                            loopTicks = 0
+                            scheduleNextStep(1000)
+                        }
+                        "clicking_cant_scan" -> {
+                            heartbeatLog("🔗 Clicking 'Can't scan the QR code?'...")
+                            scheduleNextStep(1800)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Looking for 'Can't scan the QR code?'...")
+                            scheduleNextStep(1800)
+                        }
+                    }
+                }
+            }
+
+            FlowState.TFA_EXTRACT_KEY_AND_NEXT -> {
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (hasCantScanOnPage()) {
+                            clickSmallText(["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan"]);
+                            return { status: 'need_cant_scan' };
+                        }
+                        var text = document.body.innerText || '';
+                        var key = '';
+                        var otpLink = document.querySelector('a[href*="otpauth://"]');
+                        if (otpLink) {
+                            var mOtp = otpLink.href.match(/secret=([A-Z2-7]{12,32})/i);
+                            if (mOtp) key = mOtp[1].toUpperCase();
+                        }
+                        if (!key) {
+                            var candidates = document.querySelectorAll('span, div, code, p, strong, b');
+                            for (var i = 0; i < candidates.length; i++) {
+                                var t = (candidates[i].innerText || '').trim();
+                                var clean = t.replace(/\s+/g, '');
+                                if (/^[A-Z2-7]{16,32}$/.test(clean) && candidates[i].children.length === 0 && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(clean)) {
+                                    key = clean;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!key) {
+                            var m = text.match(/\b([A-Z2-7]{16,32})\b/);
+                            if (m && !/^(AUTHENTICAT|VERIFICAT|CONFIRM|PASSWOR|ACCOUNT|TWITTER|SETTING|SECURIT)/.test(m[1])) {
+                                key = m[1];
+                            }
+                        }
+                        if (key) {
+                            setTimeout(function() {
+                                clickButtonExactOrMatch(['next', 'continue']);
+                            }, 500);
+                            return { status: 'found', key: key };
+                        }
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    when (obj?.optString("status")) {
+                        "need_cant_scan" -> {
+                            currentState = FlowState.TFA_WAIT_CANT_SCAN
+                            scheduleNextStep(1500)
+                        }
+                        "found" -> {
+                            val key = obj.optString("key")
+                            extractedKey = key
+                            tvTotpKeyDisplay.text = key
+                            etSecretKey.setText(key)
+                            appendLog("🔐 Secret Key Extracted: $key")
+                            if (!autoCopiedKey && key.isNotEmpty()) {
+                                copyToClipboard("2FA Key", key)
+                                appendLog("📋 2FA Key auto-copied to clipboard!")
+                                autoCopiedKey = true
+                            }
+                            currentState = FlowState.TFA_SUBMIT_TOTP
+                            loopTicks = 0
+                            scheduleNextStep(2000)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for 2FA Secret Key...")
+                            scheduleNextStep(1800)
+                        }
+                    }
+                }
+            }
+
+            FlowState.TFA_SUBMIT_TOTP -> {
+                webView.requestFocus()
+                val key = extractedKey.ifEmpty { etSecretKey.text.toString().trim() }
+                val totp = TotpHelper.generateTotp(key)
+                if (totp.isEmpty()) {
+                    appendLog("❌ Invalid Secret Key for TOTP.")
+                    stopAutomation()
+                    return
+                }
+                val safeTotp = JSONObject.quote(totp)
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        var inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"], input[inputmode="numeric"]');
+                        if (!inp || !isVisible(inp)) {
+                            clickButtonExactOrMatch(['next', 'continue']);
+                            return { status: 'waiting' };
+                        }
+                        setReactVal(inp, $safeTotp);
+                        setTimeout(function() {
+                            if (!clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'done', 'submit'])) {
+                                pressEnter(inp);
+                            }
+                        }, 500);
+                        return { status: 'submitted' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    if (obj?.optString("status") == "submitted") {
+                        appendLog("⚡ Submitted TOTP: $totp")
+                        currentState = FlowState.TFA_WAIT_DONE
+                        loopTicks = 0
+                        scheduleNextStep(2500)
+                    } else {
+                        heartbeatLog("⏳ Waiting for TOTP input box...")
+                        scheduleNextStep(1500)
+                    }
+                }
+            }
+
+            FlowState.TFA_WAIT_DONE -> {
+                val js = """
+                    (function() {
+                        $reactHelpersJs
+                        if (clickButtonExactOrMatch(['done', 'got it', 'close'])) {
+                            return { status: 'done' };
+                        }
+                        var txt = (document.body.innerText || '').toLowerCase();
+                        if (txt.indexOf("you're all set") !== -1 || txt.indexOf("backup code") !== -1) {
+                            return { status: 'done' };
+                        }
+                        clickButtonExactOrMatch(['confirm', 'verify', 'submit']);
+                        return { status: 'waiting' };
+                    })();
+                """.trimIndent()
+                evalJs(js) { obj ->
+                    if (obj?.optString("status") == "done") {
+                        appendLog("🎉 2FA Setup Completed!")
+                        extractCookiesNow()
+                        if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
+                            copyToClipboard("X Cookies", extractedCookies)
+                            appendLog("📋 Cookies auto-copied to clipboard!")
+                            autoCopiedCookies = true
+                        }
+                        stopAutomation()
+                    } else {
+                        extractCookiesNow()
+                        heartbeatLog("⏳ Waiting for Done/Confirmation...")
+                        scheduleNextStep(2000)
+                    }
+                }
+            }
+
+            FlowState.IDLE -> stopAutomation()
+        }
+    }
+
+    private fun submitTotpCode(totp: String) {
+        val safeTotp = JSONObject.quote(totp)
+        val js = """
+            (function() {
+                $reactHelpersJs
+                var inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"]');
+                if (!inp || !isVisible(inp)) return { ok: false };
+                setReactVal(inp, $safeTotp);
+                setTimeout(function() {
+                    if (!clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'done', 'submit'])) {
+                        pressEnter(inp);
+                    }
+                }, 500);
+                return { ok: true };
+            })();
+        """.trimIndent()
+        evalJs(js) { obj ->
+            if (obj?.optBoolean("ok") == true) {
+                appendLog("✅ TOTP code submitted.")
+            } else {
+                appendLog("⚠️ TOTP input box not found yet.")
+            }
+        }
+    }
+
+    private fun evalJs(script: String, callback: (JSONObject?) -> Unit) {
+        webView.evaluateJavascript(script) { raw ->
+            if (raw == null || raw == "null") {
+                callback(null)
+                return@evaluateJavascript
+            }
+            try {
+                val obj = if (raw.startsWith("\"")) {
+                    val unescaped = JSONTokener(raw).nextValue().toString()
+                    JSONObject(unescaped)
+                } else {
+                    JSONObject(raw)
+                }
+                callback(obj)
+            } catch (_: Exception) {
+                callback(null)
+            }
+        }
+    }
+
+    private fun getRawCookies(): String {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        return cm.getCookie("https://x.com") ?: ""
+    }
+
+    private fun extractCookiesNow() {
+        val raw = getRawCookies()
+        if (raw.isEmpty()) return
+
+        val map = LinkedHashMap<String, String>()
+        for (part in raw.split(";")) {
+            val trimmed = part.trim()
+            val eqIdx = trimmed.indexOf('=')
+            if (eqIdx > 0) {
+                val name = trimmed.substring(0, eqIdx).trim()
+                val value = trimmed.substring(eqIdx + 1).trim()
+                if (!blockedCookies.contains(name) && value.isNotEmpty()) {
+                    map[name] = value
+                }
+            }
+        }
+        val formatted = map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        if (formatted.isNotEmpty()) {
+            extractedCookies = formatted
+            tvCookiesDisplay.text = formatted
+            appendLog("🍪 Extracted ${map.size} unique cookies.")
+        }
+    }
+
+    private fun saveFilesToDownloads() {
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        var savedCount = 0
+        if (extractedCookies.isNotEmpty()) {
+            if (writeDownloadFile("cookies_$ts.txt", extractedCookies)) savedCount++
+        }
+        val keyToSave = extractedKey.ifEmpty { etSecretKey.text.toString().trim() }
+        if (keyToSave.isNotEmpty()) {
+            if (writeDownloadFile("totp_key_$ts.txt", keyToSave)) savedCount++
+        }
+        if (savedCount > 0) {
+            appendLog("💾 Saved $savedCount file(s) to Download/SahadTool/")
+            toast("Saved to Download/SahadTool/")
+        } else {
+            toast("Nothing to save yet!")
+        }
+    }
+
+    private fun writeDownloadFile(fileName: String, content: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/SahadTool")
+                }
+                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray()) }
+                    true
+                } else false
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "SahadTool"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                FileOutputStream(File(dir, fileName)).use { it.write(content.toByteArray()) }
+                true
+            }
+        } catch (e: Exception) {
+            appendLog("❌ Save error: ${e.message}")
+            false
+        }
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("$label copied!")
+    }
+
+    private fun appendLog(msg: String) {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val line = "[$time] $msg\n"
+        val child = logScrollView.getChildAt(0)
+        val atBottom = child == null ||
+            (child.bottom <= logScrollView.height + logScrollView.scrollY + 60)
+
+        tvLog.append(line)
+        if (atBottom) {
+            logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        stopAutomation()
+        super.onDestroy()
+    }
+}
+'''
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(main_kt)
+
+print("✅ fix_v2 applied (Exact Send Code, Real UA, WebStorage clear, Error detect)!")
