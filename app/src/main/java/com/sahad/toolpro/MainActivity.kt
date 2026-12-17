@@ -91,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private var currentState = FlowState.IDLE
     private var isEmailLoginMode = false
     private var waitingFor2faCode = false
+    private var autoCopiedKey = false
+    private var autoCopiedCookies = false
     private var loopTicks = 0
     private var extractedKey = ""
     private var extractedCookies = ""
@@ -339,6 +341,8 @@ class MainActivity : AppCompatActivity() {
         btnClearSession.setOnClickListener {
             stopAutomation()
             waitingFor2faCode = false
+            autoCopiedKey = false
+            autoCopiedCookies = false
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             webView.clearCache(true)
@@ -368,6 +372,8 @@ class MainActivity : AppCompatActivity() {
 
             stopAutomation()
             waitingFor2faCode = false
+            autoCopiedKey = false
+            autoCopiedCookies = false
             isEmailLoginMode = email.isNotEmpty()
             tvLog.text = ""
             extractedKey = ""
@@ -477,6 +483,8 @@ class MainActivity : AppCompatActivity() {
     private fun start2faFlow() {
         stopAutomation()
         waitingFor2faCode = false
+        autoCopiedKey = false
+        autoCopiedCookies = false
         appendLog("🔐 Navigating to 2FA Setup...")
         isRunning = true
         currentState = FlowState.TFA_CLICK_AUTH_APP
@@ -512,6 +520,7 @@ class MainActivity : AppCompatActivity() {
 
         when (currentState) {
             FlowState.LOGIN_WAIT_USER_INPUT -> {
+                webView.requestFocus()
                 val loginId = etEmail.text.toString().trim().ifEmpty { etUsername.text.toString().trim() }
                 val safeId = JSONObject.quote(loginId)
                 val js = """
@@ -519,8 +528,10 @@ class MainActivity : AppCompatActivity() {
                         $reactHelpersJs
                         var inp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
                         if (!inp || !isVisible(inp)) return { status: 'waiting' };
-                        setReactVal(inp, $safeId);
-                        return { status: 'filled' };
+                        if (setReactVal(inp, $safeId) && inp.value.length > 0) {
+                            return { status: 'filled' };
+                        }
+                        return { status: 'waiting' };
                     })();
                 """.trimIndent()
                 evalJs(js) { obj ->
@@ -584,6 +595,7 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
+                webView.requestFocus()
                 val pass = etPassword.text.toString()
                 val userFallback = etUsername.text.toString().trim()
                 val safePass = JSONObject.quote(pass)
@@ -601,6 +613,9 @@ class MainActivity : AppCompatActivity() {
                         var userInp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
                         if (userInp && isVisible(userInp)) {
                             return { status: 'still_on_user_screen' };
+                        }
+                        if (clickButtonExactOrMatch(['send code', 'send email']) || clickSmallText(['send code'])) {
+                            return { status: 'send_code_clicked' };
                         }
                         var codeInp = findCodeInput();
                         if (codeInp) {
@@ -628,13 +643,17 @@ class MainActivity : AppCompatActivity() {
                             loopTicks = 0
                             scheduleNextStep(2000)
                         }
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                            loopTicks = 0
+                            scheduleNextStep(2000)
+                        }
                         "code_requested" -> {
                             appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
                             waitingFor2faCode = false
                             isRunning = false
                         }
                         "still_on_user_screen" -> {
-                            // Keep clicking Continue/Next until it advances!
                             currentState = FlowState.LOGIN_CLICK_NEXT
                             scheduleNextStep(900)
                         }
@@ -716,8 +735,17 @@ class MainActivity : AppCompatActivity() {
                             $reactHelpersJs
                             var passInp = document.querySelector('input[name="password"], input[type="password"]');
                             if (passInp && isVisible(passInp)) return { status: 'still_on_password' };
+                            if (clickButtonExactOrMatch(['send code', 'send email']) || clickSmallText(['send code'])) {
+                                return { status: 'send_code_clicked' };
+                            }
                             var codeInp = findCodeInput();
-                            if (codeInp) return { status: 'code_requested' };
+                            if (codeInp) {
+                                if (!codeInp.value || codeInp.value.length === 0) {
+                                    return { status: 'code_requested' };
+                                }
+                                clickButtonExactOrMatch(['next', 'continue', 'verify', 'submit', 'confirm']);
+                                return { status: 'code_processing' };
+                            }
                             return { status: 'waiting' };
                         })();
                     """.trimIndent()
@@ -727,10 +755,18 @@ class MainActivity : AppCompatActivity() {
                                 currentState = FlowState.LOGIN_CLICK_SIGN_IN
                                 scheduleNextStep(1000)
                             }
+                            "send_code_clicked" -> {
+                                appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                                scheduleNextStep(2000)
+                            }
                             "code_requested" -> {
                                 appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
                                 waitingFor2faCode = false
                                 isRunning = false
+                            }
+                            "code_processing" -> {
+                                heartbeatLog("⏳ Verifying login code...")
+                                scheduleNextStep(1800)
                             }
                             else -> {
                                 heartbeatLog("⏳ Waiting for Login to complete...")
@@ -742,8 +778,6 @@ class MainActivity : AppCompatActivity() {
             }
 
             FlowState.TFA_CLICK_AUTH_APP -> {
-                val pass = et2faPassword.text.toString().ifEmpty { etPassword.text.toString() }
-                val safePass = JSONObject.quote(pass)
                 val js = """
                     (function() {
                         $reactHelpersJs
@@ -752,6 +786,9 @@ class MainActivity : AppCompatActivity() {
                         }
                         if (clickButtonExactOrMatch(['get started'])) {
                             return { status: 'get_started_clicked' };
+                        }
+                        if (clickButtonExactOrMatch(['send code', 'send email']) || clickSmallText(['send code', 'send email'])) {
+                            return { status: 'send_code_clicked' };
                         }
                         var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
                         if (passInp && isVisible(passInp)) {
@@ -776,6 +813,12 @@ class MainActivity : AppCompatActivity() {
                             currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
                             loopTicks = 0
                             scheduleNextStep(1800)
+                        }
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
+                            currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
+                            loopTicks = 0
+                            scheduleNextStep(2000)
                         }
                         "password_screen", "code_screen" -> {
                             currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED
@@ -802,6 +845,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED -> {
+                webView.requestFocus()
                 val pass = et2faPassword.text.toString().ifEmpty { etPassword.text.toString() }
                 val safePass = JSONObject.quote(pass)
                 val js = """
@@ -813,36 +857,57 @@ class MainActivity : AppCompatActivity() {
                         if (clickButtonExactOrMatch(['get started'])) {
                             return { status: 'get_started_clicked' };
                         }
+                        if (clickButtonExactOrMatch(['send code', 'send email']) || clickSmallText(['send code', 'send email'])) {
+                            return { status: 'send_code_clicked' };
+                        }
                         var passInp = document.querySelector('input[type="password"], input[name="password"], input[name="current_password"]');
                         if (passInp && isVisible(passInp)) {
-                            setReactVal(passInp, $safePass);
-                            setTimeout(function() {
-                                if (!clickButtonExactOrMatch(['confirm', 'next', 'continue', 'verify', 'submit'])) {
-                                    pressEnter(passInp);
-                                }
-                            }, 500);
+                            if (!passInp.value || passInp.value.length === 0) {
+                                setReactVal(passInp, $safePass);
+                                return { status: 'password_filled' };
+                            }
+                            if (!clickButtonExactOrMatch(['confirm', 'next', 'continue', 'verify', 'submit'])) {
+                                pressEnter(passInp);
+                            }
                             return { status: 'password_submitted' };
                         }
                         var codeInp = findCodeInput();
                         if (codeInp) {
-                            return { status: 'code_requested' };
+                            if (!codeInp.value || codeInp.value.length === 0) {
+                                return { status: 'code_requested' };
+                            }
+                            clickButtonExactOrMatch(['next', 'continue', 'verify', 'submit', 'confirm']);
+                            return { status: 'code_processing' };
                         }
-                        // Re-click Authentication app if page didn't react yet
-                        clickSmallText(['authentication app']);
+                        if (!document.querySelector('[role="dialog"]')) {
+                            clickSmallText(['authentication app']);
+                        }
                         return { status: 'waiting' };
                     })();
                 """.trimIndent()
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
-                        "password_submitted" -> {
-                            appendLog("🔑 2FA password submitted. Waiting...")
+                        "send_code_clicked" -> {
+                            appendLog("📨 Clicked 'Send code'. Waiting for code box...")
                             loopTicks = 0
+                            scheduleNextStep(2000)
+                        }
+                        "password_filled" -> {
+                            appendLog("🔑 2FA password filled. Clicking Confirm...")
+                            scheduleNextStep(800)
+                        }
+                        "password_submitted" -> {
+                            heartbeatLog("🔑 2FA password submitted. Waiting...")
                             scheduleNextStep(2000)
                         }
                         "code_requested" -> {
                             appendLog("⏳ 2FA Verification code requested! Enter code below & tap Submit Code.")
                             waitingFor2faCode = true
                             isRunning = false
+                        }
+                        "code_processing" -> {
+                            heartbeatLog("⏳ Submitting 2FA code...")
+                            scheduleNextStep(1800)
                         }
                         "get_started_clicked" -> {
                             appendLog("🚀 Clicked Get Started. Waiting for QR page...")
@@ -857,7 +922,7 @@ class MainActivity : AppCompatActivity() {
                             scheduleNextStep(2000)
                         }
                         else -> {
-                            heartbeatLog("⏳ Waiting for Password / Code / Get Started...")
+                            heartbeatLog("⏳ Waiting for Send Code / Password / Code / Get Started...")
                             scheduleNextStep(1800)
                         }
                     }
@@ -931,6 +996,11 @@ class MainActivity : AppCompatActivity() {
                         tvTotpKeyDisplay.text = key
                         etSecretKey.setText(key)
                         appendLog("🔐 Secret Key Extracted: $key")
+                        if (!autoCopiedKey && key.isNotEmpty()) {
+                            copyToClipboard("2FA Key", key)
+                            appendLog("📋 2FA Key auto-copied to clipboard!")
+                            autoCopiedKey = true
+                        }
                         currentState = FlowState.TFA_SUBMIT_TOTP
                         loopTicks = 0
                         scheduleNextStep(2000)
@@ -942,6 +1012,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             FlowState.TFA_SUBMIT_TOTP -> {
+                webView.requestFocus()
                 val key = extractedKey.ifEmpty { etSecretKey.text.toString().trim() }
                 val totp = TotpHelper.generateTotp(key)
                 if (totp.isEmpty()) {
@@ -999,6 +1070,11 @@ class MainActivity : AppCompatActivity() {
                     if (obj?.optString("status") == "done") {
                         appendLog("🎉 2FA Setup Completed!")
                         extractCookiesNow()
+                        if (extractedCookies.isNotEmpty() && !autoCopiedCookies) {
+                            copyToClipboard("X Cookies", extractedCookies)
+                            appendLog("📋 Cookies auto-copied to clipboard!")
+                            autoCopiedCookies = true
+                        }
                         stopAutomation()
                     } else {
                         extractCookiesNow()
