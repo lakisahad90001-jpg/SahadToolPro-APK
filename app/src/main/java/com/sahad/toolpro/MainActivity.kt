@@ -234,15 +234,40 @@ class MainActivity : AppCompatActivity() {
                 '[role="dialog"] input[type="tel"]',
                 '[role="dialog"] input[type="number"]',
                 'input[autocomplete="one-time-code"]',
-                'input[inputmode="numeric"]'
+                'input[inputmode="numeric"]',
+                'input[name*="code"]',
+                'input[id*="code"]',
+                'input[data-testid="ocfEnterTextTextInput"]'
             ];
             for (var i = 0; i < sels.length; i++) {
-                var el = document.querySelector(sels[i]);
-                if (el && isVisible(el) && !el.closest('[role="search"]')) return el;
+                var list = document.querySelectorAll(sels[i]);
+                for (var j = 0; j < list.length; j++) {
+                    var el = list[j];
+                    if (isVisible(el) && !el.closest('[role="search"]')) return el;
+                }
+            }
+            var ae = document.activeElement;
+            if (ae && ae.tagName === 'INPUT' && isVisible(ae) && !ae.closest('[role="search"]')) {
+                var aet = (ae.type || 'text').toLowerCase();
+                if (aet !== 'checkbox' && aet !== 'radio' && aet !== 'password' && aet !== 'hidden' && aet !== 'submit' && aet !== 'button') {
+                    return ae;
+                }
+            }
+            var all = document.querySelectorAll('input');
+            for (var k = 0; k < all.length; k++) {
+                var inp = all[k];
+                var t = (inp.type || 'text').toLowerCase();
+                var tid = ((inp.getAttribute('data-testid') || '') + ' ' + (inp.placeholder || '') + ' ' + (inp.id || '')).toLowerCase();
+                if (isVisible(inp) && !inp.closest('[role="search"]') &&
+                    tid.indexOf('search') === -1 && tid.indexOf('username') === -1 && tid.indexOf('email') === -1 &&
+                    t !== 'checkbox' && t !== 'radio' && t !== 'password' && t !== 'hidden' && t !== 'submit' && t !== 'button') {
+                    return inp;
+                }
             }
             return null;
         }
         function is2faCompletedOnPage() {
+            if (findTotpInput()) return false;
             var dialog = document.querySelector('[role="dialog"]');
             var txt = (document.body.innerText || '').toLowerCase();
             if (txt.indexOf("you're all set") !== -1 || txt.indexOf("you’re all set") !== -1 ||
@@ -320,8 +345,10 @@ class MainActivity : AppCompatActivity() {
                 'input[id*="otp"]'
             ];
             for (var i = 0; i < selectors.length; i++) {
-                var el = document.querySelector(selectors[i]);
-                if (el && isVisible(el)) return el;
+                var list = document.querySelectorAll(selectors[i]);
+                for (var j = 0; j < list.length; j++) {
+                    if (isVisible(list[j]) && !list[j].closest('[role="search"]')) return list[j];
+                }
             }
             var bodyTxt = (document.body.innerText || '').toLowerCase();
             if (bodyTxt.indexOf('code') !== -1 || bodyTxt.indexOf('verify') !== -1 ||
@@ -331,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 for (var k = 0; k < anyInputs.length; k++) {
                     var inp = anyInputs[k];
                     var idStr = ((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.autocomplete || '')).toLowerCase();
-                    if (isVisible(inp) && idStr.indexOf('username') === -1 && idStr.indexOf('email') === -1 && inp.type !== 'password') {
+                    if (isVisible(inp) && !inp.closest('[role="search"]') && idStr.indexOf('username') === -1 && idStr.indexOf('email') === -1 && inp.type !== 'password') {
                         return inp;
                     }
                 }
@@ -538,14 +565,17 @@ class MainActivity : AppCompatActivity() {
                 toast("Clipboard খালি! আগে কোড কপি করুন।")
                 return@setOnClickListener
             }
-            appendLog("📩 Submitting Verification Code...")
+            appendLog("📩 Submitting Verification Code ($code)...")
             val safeCode = JSONObject.quote(code)
             val js = """
                 (function() {
                     $reactHelpersJs
                     var inp = findCodeInput();
                     if (!inp) {
-                        inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"]');
+                        var list = document.querySelectorAll('input[type="text"], input[type="tel"], input[type="number"]');
+                        for (var i = 0; i < list.length; i++) {
+                            if (isVisible(list[i]) && !list[i].closest('[role="search"]')) { inp = list[i]; break; }
+                        }
                     }
                     if (!inp || !isVisible(inp)) return { ok: false };
                     setReactVal(inp, $safeCode);
@@ -801,7 +831,7 @@ class MainActivity : AppCompatActivity() {
                             scheduleNextStep(3000)
                         }
                         "code_requested" -> {
-                            appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
+                            appendLog("⏳ Verification code requested! Copy code & tap Paste & Submit.")
                             waitingFor2faCode = false
                             isRunning = false
                         }
@@ -925,12 +955,12 @@ class MainActivity : AppCompatActivity() {
                                 scheduleNextStep(3000)
                             }
                             "invalid_code" -> {
-                                appendLog("❌ X says invalid/incorrect code! Please enter the latest code & tap Submit Code.")
+                                appendLog("❌ X says invalid/incorrect code! Copy latest code & tap Paste & Submit.")
                                 waitingFor2faCode = false
                                 isRunning = false
                             }
                             "code_requested" -> {
-                                appendLog("⏳ Verification code requested! Enter code below & tap Submit Code.")
+                                appendLog("⏳ Verification code requested! Copy code & tap Paste & Submit.")
                                 waitingFor2faCode = false
                                 isRunning = false
                             }
@@ -1068,12 +1098,12 @@ class MainActivity : AppCompatActivity() {
                             scheduleNextStep(2000)
                         }
                         "invalid_code" -> {
-                            appendLog("❌ X says invalid/incorrect 2FA code! Enter latest code & tap Submit Code.")
+                            appendLog("❌ X says invalid/incorrect 2FA code! Copy latest code & tap Paste & Submit.")
                             waitingFor2faCode = true
                             isRunning = false
                         }
                         "code_requested" -> {
-                            appendLog("⏳ 2FA Verification code requested! Enter code below & tap Submit Code.")
+                            appendLog("⏳ 2FA Verification code requested! Copy code & tap Paste & Submit.")
                             waitingFor2faCode = true
                             isRunning = false
                         }
@@ -1148,14 +1178,12 @@ class MainActivity : AppCompatActivity() {
                                 secret = decodeSecretFromDataUrl(dataUrl)
                             }
                             if (secret.isEmpty()) {
-                                // Fallback: capture live WebView bitmap directly
                                 secret = decodeSecretFromWebViewScreen()
                             }
                             if (secret.isNotEmpty()) {
                                 appendLog("📸 QR Code scanned automatically!")
                                 onSecretKeyFound(secret)
                             } else {
-                                // Wait a tick for scroll or image render, and also try JS link
                                 heartbeatLog("📸 Scanning QR Code...")
                                 scheduleNextStep(1500)
                             }
@@ -1207,14 +1235,12 @@ class MainActivity : AppCompatActivity() {
                 """.trimIndent()
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
-                        "done" -> {
-                            finish2faAndCopyCookies()
-                        }
+                        "done" -> finish2faAndCopyCookies()
                         "submitted" -> {
                             appendLog("⚡ Submitted TOTP: $totp")
                             currentState = FlowState.TFA_WAIT_DONE
                             loopTicks = 0
-                            scheduleNextStep(2500)
+                            scheduleNextStep(2800)
                         }
                         else -> {
                             heartbeatLog("⏳ Waiting for TOTP input box...")
@@ -1238,7 +1264,9 @@ class MainActivity : AppCompatActivity() {
                         if (totpInp) {
                             var dialog = document.querySelector('[role="dialog"]');
                             var dTxt = ((dialog ? dialog.innerText : document.body.innerText) || '').toLowerCase();
-                            if (dTxt.indexOf('incorrect') !== -1 || dTxt.indexOf('invalid') !== -1 || dTxt.indexOf('wrong code') !== -1 || dTxt.indexOf('expired') !== -1) {
+                            if (dTxt.indexOf('incorrect code') !== -1 || dTxt.indexOf('invalid code') !== -1 ||
+                                dTxt.indexOf('wrong code') !== -1 || dTxt.indexOf('please try again') !== -1 ||
+                                dTxt.indexOf('expired') !== -1) {
                                 return { status: 'totp_retry' };
                             }
                             clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'submit']);
@@ -1249,9 +1277,7 @@ class MainActivity : AppCompatActivity() {
                 """.trimIndent()
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
-                        "done" -> {
-                            finish2faAndCopyCookies()
-                        }
+                        "done" -> finish2faAndCopyCookies()
                         "totp_retry" -> {
                             appendLog("⚠️ TOTP rejected, retrying with fresh code...")
                             currentState = FlowState.TFA_SUBMIT_TOTP
@@ -1374,8 +1400,8 @@ class MainActivity : AppCompatActivity() {
         val js = """
             (function() {
                 $reactHelpersJs
-                var inp = document.querySelector('input[type="text"], input[type="tel"], input[type="number"], input[autocomplete="one-time-code"]');
-                if (!inp || !isVisible(inp)) return { ok: false };
+                var inp = findTotpInput();
+                if (!inp) return { ok: false };
                 setReactVal(inp, $safeTotp);
                 setTimeout(function() {
                     if (!clickButtonExactOrMatch(['confirm', 'verify', 'next', 'continue', 'done', 'submit'])) {
