@@ -13,7 +13,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -211,6 +213,36 @@ class MainActivity : AppCompatActivity() {
         function hasCantScanOnPage() {
             var txt = (document.body.innerText || '').toLowerCase();
             return txt.indexOf("can't scan") !== -1 || txt.indexOf("can’t scan") !== -1 || txt.indexOf("cant scan") !== -1;
+        }
+        function getCantScanTapTarget() {
+            var texts = ["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan", "cant scan", "trouble scanning"];
+            var els = Array.prototype.slice.call(
+                document.querySelectorAll('a, button, [role="button"], [role="link"], span, label, p, div')
+            ).filter(function(el) {
+                return isVisible(el);
+            });
+            els.sort(function(a, b) {
+                return (a.innerText || '').length - (b.innerText || '').length;
+            });
+            for (var j = 0; j < texts.length; j++) {
+                for (var i = 0; i < els.length; i++) {
+                    var t = (els[i].innerText || els[i].textContent || '').trim().toLowerCase();
+                    if (t.length > 0 && t.length < 65 && t.indexOf(texts[j]) !== -1) {
+                        var target = els[i].closest('a, button, [role="button"], [role="link"]') || els[i];
+                        try { target.scrollIntoView({ block: 'center', inline: 'center' }); } catch(e) {}
+                        var r = target.getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) r = els[i].getBoundingClientRect();
+                        return {
+                            found: true,
+                            xRatio: (r.left + r.width / 2) / window.innerWidth,
+                            yRatio: (r.top + r.height / 2) / window.innerHeight,
+                            el: target,
+                            inner: els[i]
+                        };
+                    }
+                }
+            }
+            return { found: false };
         }
         function hasXError() {
             var txt = (document.body.innerText || '').toLowerCase();
@@ -998,13 +1030,21 @@ class MainActivity : AppCompatActivity() {
             }
 
             FlowState.TFA_WAIT_CANT_SCAN -> {
+                val doNativeTap = (loopTicks % 2 == 0)
                 val js = """
                     (function() {
                         $reactHelpersJs
                         if (hasXError()) return { status: 'x_error' };
                         if (hasCantScanOnPage()) {
-                            clickSmallText(["can't scan the qr code", "can’t scan the qr code", "can't scan qr", "can't scan", "can’t scan", "trouble scanning"]);
-                            return { status: 'clicking_cant_scan' };
+                            var info = getCantScanTapTarget();
+                            if (info.found) {
+                                if (!$doNativeTap) {
+                                    clickAction(info.inner);
+                                    if (info.el !== info.inner) clickAction(info.el);
+                                }
+                                return { status: 'clicking_cant_scan', x: info.xRatio, y: info.yRatio };
+                            }
+                            return { status: 'clicking_cant_scan', x: -1, y: -1 };
                         }
                         var otpLink = document.querySelector('a[href*="otpauth://"]');
                         if (otpLink) return { status: 'ready_for_key' };
@@ -1037,7 +1077,12 @@ class MainActivity : AppCompatActivity() {
                             scheduleNextStep(1000)
                         }
                         "clicking_cant_scan" -> {
-                            heartbeatLog("🔗 Clicking 'Can't scan the QR code?'...")
+                            val xr = obj.optDouble("x", -1.0).toFloat()
+                            val yr = obj.optDouble("y", -1.0).toFloat()
+                            if (doNativeTap && xr > 0f && yr > 0f) {
+                                tapWebViewNormalized(xr, yr)
+                            }
+                            heartbeatLog("🔗 Tapping 'Can't scan the QR code?'...")
                             scheduleNextStep(1800)
                         }
                         else -> {
@@ -1334,6 +1379,21 @@ class MainActivity : AppCompatActivity() {
         if (atBottom) {
             logScrollView.post { logScrollView.fullScroll(View.FOCUS_DOWN) }
         }
+    }
+
+    private fun tapWebViewNormalized(xRatio: Float, yRatio: Float) {
+        if (webView.width <= 10 || webView.height <= 10) return
+        val x = xRatio.coerceIn(0.02f, 0.98f) * webView.width
+        val y = yRatio.coerceIn(0.02f, 0.98f) * webView.height
+        val downTime = SystemClock.uptimeMillis()
+        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+        val upEvent = MotionEvent.obtain(downTime, downTime + 60, MotionEvent.ACTION_UP, x, y, 0)
+        webView.dispatchTouchEvent(downEvent)
+        handler.postDelayed({
+            webView.dispatchTouchEvent(upEvent)
+            downEvent.recycle()
+            upEvent.recycle()
+        }, 60)
     }
 
     private fun toast(msg: String) {
