@@ -112,9 +112,19 @@ class MainActivity : AppCompatActivity() {
             } else {
                 el.value = val;
             }
-            el.dispatchEvent(new Event('input', { bubbles: true }));
+            try {
+                el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: val }));
+            } catch(e) {
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             el.dispatchEvent(new Event('change', { bubbles: true }));
-            return true;
+            if (el.value !== val) {
+                try {
+                    el.select();
+                    document.execCommand('insertText', false, val);
+                } catch(e) {}
+            }
+            return el.value.length > 0;
         }
         function pressEnter(el) {
             if (!el) return;
@@ -178,7 +188,9 @@ class MainActivity : AppCompatActivity() {
                 'input[name="verification_code"]',
                 'input[name="code"]',
                 'input[autocomplete="one-time-code"]',
-                'input[inputmode="numeric"]'
+                'input[inputmode="numeric"]',
+                'input[id*="code"]',
+                'input[id*="otp"]'
             ];
             for (var i = 0; i < selectors.length; i++) {
                 var el = document.querySelector(selectors[i]);
@@ -581,8 +593,10 @@ class MainActivity : AppCompatActivity() {
                         $reactHelpersJs
                         var passInp = document.querySelector('input[name="password"], input[type="password"]');
                         if (passInp && isVisible(passInp)) {
-                            setReactVal(passInp, $safePass);
-                            return { status: 'password_filled' };
+                            if (setReactVal(passInp, $safePass) && passInp.value.length > 0) {
+                                return { status: 'password_filled' };
+                            }
+                            return { status: 'waiting' };
                         }
                         var userInp = document.querySelector('#jf-input-username_or_email, input[autocomplete="username"], input[name="text"]');
                         if (userInp && isVisible(userInp)) {
@@ -633,6 +647,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             FlowState.LOGIN_CLICK_SIGN_IN -> {
+                webView.requestFocus()
+                val pass = etPassword.text.toString()
+                val safePass = JSONObject.quote(pass)
                 val js = """
                     (function() {
                         $reactHelpersJs
@@ -640,30 +657,48 @@ class MainActivity : AppCompatActivity() {
                         if (!passInp || !isVisible(passInp)) {
                             return { status: 'already_advanced' };
                         }
+                        if (!passInp.value || passInp.value.length === 0) {
+                            setReactVal(passInp, $safePass);
+                            return { status: 'refilled' };
+                        }
                         var btn = document.querySelector('[data-testid="LoginForm_Login_Button"]');
                         var clicked = false;
-                        if (btn && isVisible(btn) && !btn.disabled) {
+                        if (btn && isVisible(btn) && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
                             clicked = clickAction(btn);
                         } else {
-                            clicked = clickButtonExactOrMatch(['log in', 'sign in', 'continue', 'next', 'লগ ইন']);
+                            clicked = clickButtonExactOrMatch(['log in', 'sign in', 'continue', 'next', 'submit', 'লগ ইন']);
                         }
                         if (!clicked) {
                             var sub = document.querySelector('button[type="submit"]:not([disabled])');
                             if (sub && isVisible(sub)) clicked = clickAction(sub);
                         }
-                        if (!clicked) pressEnter(passInp);
-                        return { status: clicked ? 'clicked' : 'enter_sent' };
+                        if (!clicked) {
+                            pressEnter(passInp);
+                            return { status: 'enter_sent' };
+                        }
+                        return { status: 'clicked' };
                     })();
                 """.trimIndent()
                 evalJs(js) { obj ->
-                    if (obj?.optString("status") == "already_advanced") {
-                        currentState = FlowState.LOGIN_WAIT_HOME
-                        loopTicks = 0
-                        scheduleNextStep(500)
-                    } else {
-                        heartbeatLog("🚀 Clicking Log in...")
-                        currentState = FlowState.LOGIN_WAIT_HOME
-                        scheduleNextStep(2200)
+                    when (obj?.optString("status")) {
+                        "already_advanced" -> {
+                            currentState = FlowState.LOGIN_WAIT_HOME
+                            loopTicks = 0
+                            scheduleNextStep(500)
+                        }
+                        "refilled" -> {
+                            appendLog("🔑 Password box was empty, refilling...")
+                            scheduleNextStep(800)
+                        }
+                        "clicked" -> {
+                            heartbeatLog("🚀 Clicked Log in...")
+                            currentState = FlowState.LOGIN_WAIT_HOME
+                            scheduleNextStep(2400)
+                        }
+                        else -> {
+                            heartbeatLog("⏳ Waiting for Log in button to enable...")
+                            scheduleNextStep(1200)
+                        }
                     }
                 }
             }
