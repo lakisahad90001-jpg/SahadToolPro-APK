@@ -5,472 +5,92 @@
     android:background="#050811"
     android:orientation="vertical">
 
-    <!-- Top Header -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#0B1120"
-        android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#0B1120" android:orientation="vertical" android:paddingHorizontal="14dp" android:paddingTop="10dp" android:paddingBottom="8dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/tvHeader" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Sahad Tool Pro" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" />
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:orientation="horizontal">
+                    <TextView android:id="@+id/tvStatusBadge" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:background="@drawable/badge_bg" android:paddingHorizontal="8dp" android:paddingVertical="2dp" android:text="● READY" android:textColor="#9CA3AF" android:textSize="10sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/tvDoneCount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/badge_bg" android:paddingHorizontal="8dp" android:paddingVertical="2dp" android:text="Done: 0" android:textColor="#34D399" android:textSize="10sp" android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+            <Button android:id="@+id/btnToggleFloating" android:layout_width="wrap_content" android:layout_height="36dp" android:background="@drawable/btn_dark" android:paddingHorizontal="10dp" android:text="🎈 Bubble: OFF" android:textAllCaps="false" android:textColor="#FDE68A" android:textSize="12sp" android:textStyle="bold" />
+        </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvHeader"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Sahad Tool Pro"
-            android:textColor="#FFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="X Login + 2FA + Cookie Extractor"
-            android:textColor="#9CA3AF"
-            android:textSize="11sp" />
-
-        <!-- Top Tab Switcher: Tool | WebView -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btnTabTool"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/btn_primary"
-                android:text="🛠️ Tool"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/btnTabWebView"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/btn_dark"
-                android:text="🌐 WebView"
-                android:textAllCaps="false"
-                android:textColor="#D1D5DB"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal">
+            <Button android:id="@+id/btnTabTool" android:layout_width="0dp" android:layout_height="38dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:text="🛠️ Tool" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+            <Button android:id="@+id/btnTabWebView" android:layout_width="0dp" android:layout_height="38dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:text="🌐 WebView" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="13sp" android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Content Area (Both views stay VISIBLE so WebView never pauses; z-order switches) -->
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <!-- Tab 2: Full WebView Screen (underneath by default) -->
-        <FrameLayout
-            android:id="@+id/webViewTabContainer"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#000000"
-            android:clickable="true"
-            android:focusable="true">
-
-            <WebView
-                android:id="@+id/webView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
-        </FrameLayout>
-
-        <!-- Tab 1: Main Tool Screen (on top by default) -->
-        <FrameLayout
-            android:id="@+id/toolTabContainer"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="#050811"
-            android:clickable="true"
-            android:focusable="true">
-
-            <com.sahad.toolpro.NoJumpScrollView
-                android:id="@+id/mainScrollView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:fillViewport="true">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <FrameLayout android:id="@+id/webViewTabContainer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:clickable="true" android:focusable="true" />
+        <FrameLayout android:id="@+id/toolTabContainer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#050811" android:clickable="true" android:focusable="true">
+            <com.sahad.toolpro.NoJumpScrollView android:id="@+id/mainScrollView" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="12dp">
                     <!-- 1. Login Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="10dp"
-                            android:text="1. X (Twitter) Login"
-                            android:textColor="#60A5FA"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/etEmail"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:hint="Email (অথবা নিচে Username দিন)"
-                            android:inputType="textEmailAddress"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="#F9FAFB"
-                            android:textColorHint="#6B7280"
-                            android:textSize="13sp" />
-
-                        <EditText
-                            android:id="@+id/etUsername"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:hint="Username (Email দিলে খালি রাখুন)"
-                            android:inputType="text"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="#F9FAFB"
-                            android:textColorHint="#6B7280"
-                            android:textSize="13sp" />
-
-                        <EditText
-                            android:id="@+id/etPassword"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="10dp"
-                            android:background="@drawable/input_bg"
-                            android:hint="Password"
-                            android:inputType="textPassword"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="#F9FAFB"
-                            android:textColorHint="#6B7280"
-                            android:textSize="13sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnStartLogin"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1.8"
-                                android:background="@drawable/btn_primary"
-                                android:text="🚀 Start Login"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnStop"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="0.9"
-                                android:background="@drawable/btn_gold"
-                                android:text="🛑 Stop"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <Button
-                                android:id="@+id/btnClearSession"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="0.9"
-                                android:background="@drawable/btn_dark"
-                                android:text="🧹 Reset"
-                                android:textAllCaps="false"
-                                android:textColor="#D1D5DB"
-                                android:textSize="12sp" />
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:text="1. X (Twitter) Login" android:textColor="#60A5FA" android:textSize="15sp" android:textStyle="bold" />
+                        <EditText android:id="@+id/etEmail" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:hint="Email (অথবা নিচে Username দিন)" android:inputType="textEmailAddress" android:paddingHorizontal="12dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="13sp" />
+                        <EditText android:id="@+id/etUsername" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:hint="Username (Email দিলে খালি রাখুন)" android:inputType="text" android:paddingHorizontal="12dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="13sp" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="10dp" android:background="@drawable/input_bg" android:gravity="center_vertical" android:orientation="horizontal">
+                            <EditText android:id="@+id/etPassword" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@android:color/transparent" android:hint="Password" android:inputType="textPassword" android:paddingHorizontal="12dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="13sp" />
+                            <Button android:id="@+id/btnTogglePass" android:layout_width="40dp" android:layout_height="match_parent" android:background="@android:color/transparent" android:text="👁️" android:textSize="14sp" />
+                        </LinearLayout>
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <Button android:id="@+id/btnStartLogin" android:layout_width="0dp" android:layout_height="44dp" android:layout_marginEnd="6dp" android:layout_weight="1.8" android:background="@drawable/btn_primary" android:text="🚀 Start Login" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+                            <Button android:id="@+id/btnStop" android:layout_width="0dp" android:layout_height="44dp" android:layout_marginEnd="6dp" android:layout_weight="0.9" android:background="@drawable/btn_gold" android:text="🛑 Stop" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                            <Button android:id="@+id/btnClearSession" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="0.9" android:background="@drawable/btn_dark" android:text="🧹 Reset" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="12sp" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- 2. Verification Code Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="2. Verification Code"
-                            android:textColor="#FBBF24"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <EditText
-                                android:id="@+id/etVerifCode"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_marginEnd="8dp"
-                                android:layout_weight="1.1"
-                                android:background="@drawable/input_bg"
-                                android:hint="Code (অটো পেস্ট হবে)"
-                                android:inputType="text"
-                                android:paddingHorizontal="10dp"
-                                android:textColor="#F9FAFB"
-                                android:textColorHint="#6B7280"
-                                android:textSize="12sp" />
-
-                            <Button
-                                android:id="@+id/btnSubmitCode"
-                                android:layout_width="0dp"
-                                android:layout_height="44dp"
-                                android:layout_weight="1.1"
-                                android:background="@drawable/btn_green"
-                                android:text="📋 Paste &amp; Submit"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
+                    <!-- 2. Verification Code -->
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="12dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="6dp" android:text="2. Verification Code" android:textColor="#FBBF24" android:textSize="14sp" android:textStyle="bold" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <EditText android:id="@+id/etVerifCode" android:layout_width="0dp" android:layout_height="44dp" android:layout_marginEnd="8dp" android:layout_weight="1.1" android:background="@drawable/input_bg" android:hint="Code (অটো পেস্ট হবে)" android:inputType="text" android:paddingHorizontal="10dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="12sp" />
+                            <Button android:id="@+id/btnSubmitCode" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1.1" android:background="@drawable/btn_green" android:text="📋 Paste &amp; Submit" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
 
-                    <!-- Live Log Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="12dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="Live Log"
-                            android:textColor="#34D399"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <com.sahad.toolpro.NoJumpScrollView
-                            android:id="@+id/logScrollView"
-                            android:layout_width="match_parent"
-                            android:layout_height="170dp"
-                            android:background="@drawable/input_bg"
-                            android:nestedScrollingEnabled="true"
-                            android:padding="10dp">
-
-                            <TextView
-                                android:id="@+id/tvLog"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:focusable="false"
-                                android:focusableInTouchMode="false"
-                                android:fontFamily="monospace"
-                                android:text="Ready. Enter credentials and press Start Login."
-                                android:textColor="#A7F3D0"
-                                android:textIsSelectable="true"
-                                android:textSize="11sp" />
+                    <!-- Live Log -->
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="12dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="6dp" android:text="Live Log" android:textColor="#34D399" android:textSize="14sp" android:textStyle="bold" />
+                        <com.sahad.toolpro.NoJumpScrollView android:id="@+id/logScrollView" android:layout_width="match_parent" android:layout_height="170dp" android:background="@drawable/input_bg" android:nestedScrollingEnabled="true" android:padding="10dp">
+                            <TextView android:id="@+id/tvLog" android:layout_width="match_parent" android:layout_height="wrap_content" android:focusable="false" android:focusableInTouchMode="false" android:fontFamily="monospace" android:text="Ready." android:textColor="#A7F3D0" android:textIsSelectable="true" android:textSize="11sp" />
                         </com.sahad.toolpro.NoJumpScrollView>
                     </LinearLayout>
 
-                    <!-- 3. 2FA Setup Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
-                            android:text="3. 2FA Setup &amp; TOTP"
-                            android:textColor="#A78BFA"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/et2faPassword"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:hint="2FA Password (ফাঁকা রাখলে Login Password নিবে)"
-                            android:inputType="textPassword"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="#F9FAFB"
-                            android:textColorHint="#6B7280"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnStart2fa"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="10dp"
-                            android:background="@drawable/btn_primary"
-                            android:text="🔐 Start 2FA Setup"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/etSecretKey"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:hint="2FA Secret Key (অটো বা ম্যানুয়াল)"
-                            android:inputType="textCapCharacters"
-                            android:paddingHorizontal="12dp"
-                            android:textColor="#F9FAFB"
-                            android:textColorHint="#6B7280"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnGenTotp"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:background="@drawable/btn_gold"
-                            android:text="⚡ Generate &amp; Submit TOTP"
-                            android:textAllCaps="false"
-                            android:textColor="#FFFFFF"
-                            android:textStyle="bold" />
+                    <!-- 3. 2FA Setup -->
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:text="3. 2FA Setup &amp; TOTP" android:textColor="#A78BFA" android:textSize="14sp" android:textStyle="bold" />
+                        <EditText android:id="@+id/et2faPassword" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:hint="2FA Password (ফাঁকা রাখলে Login Password নিবে)" android:inputType="textPassword" android:paddingHorizontal="12dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="13sp" />
+                        <Button android:id="@+id/btnStart2fa" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="10dp" android:background="@drawable/btn_primary" android:text="🔐 Start 2FA Setup" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" />
+                        <EditText android:id="@+id/etSecretKey" android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:hint="2FA Secret Key (অটো বা ম্যানুয়াল)" android:inputType="textCapCharacters" android:paddingHorizontal="12dp" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="13sp" />
+                        <Button android:id="@+id/btnGenTotp" android:layout_width="match_parent" android:layout_height="44dp" android:background="@drawable/btn_gold" android:text="⚡ Generate &amp; Submit TOTP" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- 2FA Key Result Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="2FA Secret Key"
-                            android:textColor="#FBBF24"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvTotpKeyDisplay"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:fontFamily="monospace"
-                            android:padding="10dp"
-                            android:text="Not extracted yet"
-                            android:textColor="#FDE68A"
-                            android:textIsSelectable="true"
-                            android:textSize="13sp" />
-
-                        <Button
-                            android:id="@+id/btnCopyKey"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/btn_dark"
-                            android:text="📋 Copy 2FA Key"
-                            android:textAllCaps="false"
-                            android:textColor="#F9FAFB" />
+                    <!-- 2FA Key Result -->
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="14dp">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+                            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="2FA Secret Key" android:textColor="#FBBF24" android:textSize="14sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/tvLiveTotp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/badge_bg" android:paddingHorizontal="8dp" android:paddingVertical="2dp" android:text="⚡ --" android:textColor="#38BDF8" android:textSize="11sp" android:textStyle="bold" />
+                        </LinearLayout>
+                        <TextView android:id="@+id/tvTotpKeyDisplay" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:fontFamily="monospace" android:padding="10dp" android:text="Not extracted yet" android:textColor="#FDE68A" android:textIsSelectable="true" android:textSize="13sp" />
+                        <Button android:id="@+id/btnCopyKey" android:layout_width="match_parent" android:layout_height="42dp" android:background="@drawable/btn_dark" android:text="📋 Copy 2FA Key" android:textAllCaps="false" android:textColor="#F9FAFB" />
                     </LinearLayout>
 
-                    <!-- Cookies Result Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="20dp"
-                        android:background="@drawable/card_bg"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="6dp"
-                            android:text="Cookies"
-                            android:textColor="#34D399"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvCookiesDisplay"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="8dp"
-                            android:background="@drawable/input_bg"
-                            android:fontFamily="monospace"
-                            android:maxLines="6"
-                            android:padding="10dp"
-                            android:text="No cookies extracted yet"
-                            android:textColor="#D1FAE5"
-                            android:textIsSelectable="true"
-                            android:textSize="11sp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal">
-
-                            <Button
-                                android:id="@+id/btnCopyCookies"
-                                android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/btn_green"
-                                android:text="📋 Copy Cookies"
-                                android:textAllCaps="false"
-                                android:textColor="#FFFFFF"
-                                android:textSize="13sp" />
-
-                            <Button
-                                android:id="@+id/btnSaveFile"
-                                android:layout_width="0dp"
-                                android:layout_height="42dp"
-                                android:layout_weight="1"
-                                android:background="@drawable/btn_dark"
-                                android:text="💾 Save File"
-                                android:textAllCaps="false"
-                                android:textColor="#F9FAFB"
-                                android:textSize="13sp" />
+                    <!-- Cookies Result -->
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="20dp" android:background="@drawable/card_bg" android:orientation="vertical" android:padding="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="6dp" android:text="Cookies" android:textColor="#34D399" android:textSize="14sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/tvCookiesDisplay" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:fontFamily="monospace" android:maxLines="6" android:padding="10dp" android:text="No cookies extracted yet" android:textColor="#D1FAE5" android:textIsSelectable="true" android:textSize="11sp" />
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                            <Button android:id="@+id/btnCopyCookies" android:layout_width="0dp" android:layout_height="42dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_green" android:text="📋 Copy Cookies" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="13sp" />
+                            <Button android:id="@+id/btnSaveFile" android:layout_width="0dp" android:layout_height="42dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:text="💾 Save File" android:textAllCaps="false" android:textColor="#F9FAFB" android:textSize="13sp" />
                         </LinearLayout>
                     </LinearLayout>
-
                 </LinearLayout>
             </com.sahad.toolpro.NoJumpScrollView>
         </FrameLayout>
     </FrameLayout>
-
 </LinearLayout>
