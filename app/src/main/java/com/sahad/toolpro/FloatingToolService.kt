@@ -13,11 +13,18 @@ import androidx.core.app.NotificationCompat
 class FloatingToolService : Service() {
     companion object {
         var isServiceRunning = false
-        private const val CH_ID = "sahad_tool_floating"
+        private var instance: FloatingToolService? = null
+        private const val CH_ID = "sahad_tool_floating_v2"
         const val ACTION_STOP = "com.sahad.toolpro.STOP_FLOATING"
-        const val ACTION_HOST_WEBVIEW = "com.sahad.toolpro.HOST_WEBVIEW"
+
+        fun rehostWebView() {
+            instance?.let { s ->
+                ToolEngine.attachWebViewTo(s, if (s.isPanelOpen && s.isMonitorTab && s.isSubWebTab) s.wWebContainer else s.bgWebHost)
+            }
+        }
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
     private lateinit var wm: WindowManager
     private lateinit var overlayView: View
     private lateinit var params: WindowManager.LayoutParams
@@ -28,8 +35,12 @@ class FloatingToolService : Service() {
     private lateinit var tvWidgetStatus: TextView
     private lateinit var btnMin: Button
     private lateinit var btnClose: Button
-    private lateinit var btnWTabLog: Button
-    private lateinit var btnWTabWeb: Button
+    private lateinit var btnWMainMonitor: Button
+    private lateinit var btnWMainControl: Button
+    private lateinit var wMonitorContainer: LinearLayout
+    private lateinit var wControlContainer: LinearLayout
+    private lateinit var btnWSubLog: Button
+    private lateinit var btnWSubWeb: Button
     private lateinit var wWebContainer: FrameLayout
     private lateinit var wLogScrollView: NoJumpScrollView
     private lateinit var wTvLog: TextView
@@ -45,7 +56,8 @@ class FloatingToolService : Service() {
     private lateinit var wBtnCopyCookies: Button
 
     private var isPanelOpen = false
-    private var isWidgetWebTab = false
+    private var isMonitorTab = false
+    private var isSubWebTab = false
     private var lastLogLen = -1
     private val engineListener: () -> Unit = { syncFromEngine() }
 
@@ -55,6 +67,11 @@ class FloatingToolService : Service() {
     override fun onCreate() {
         super.onCreate()
         isServiceRunning = true
+        instance = this
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SahadTool::BgLock").apply {
+            try { acquire(30 * 60 * 1000L) } catch (_: Exception) {}
+        }
         startFg()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         overlayView = LayoutInflater.from(this).inflate(R.layout.floating_overlay, null)
@@ -72,22 +89,23 @@ class FloatingToolService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> stopSelf()
-            ACTION_HOST_WEBVIEW -> ToolEngine.attachWebViewTo(this, if (isPanelOpen && isWidgetWebTab) wWebContainer else bgWebHost)
-        }
+        if (intent?.action == ACTION_STOP) stopSelf()
         return START_STICKY
     }
 
     private fun startFg() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CH_ID, "Sahad Bubble", NotificationManager.IMPORTANCE_LOW))
+            val ch = NotificationChannel(CH_ID, "Sahad Bubble", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null, null); enableVibration(false)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val spi = PendingIntent.getService(this, 1, Intent(this, FloatingToolService::class.java).apply { action = ACTION_STOP }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notif = NotificationCompat.Builder(this, CH_ID)
-            .setContentTitle("Sahad Tool Pro Active").setContentText("Floating bubble & background service running")
-            .setSmallIcon(R.mipmap.ic_launcher).setContentIntent(pi).addAction(0, "Stop Bubble", spi).setOngoing(true).build()
+            .setContentTitle("Sahad Tool Pro Active").setContentText("Running in background")
+            .setSmallIcon(R.mipmap.ic_launcher).setContentIntent(pi).addAction(0, "Stop Bubble", spi)
+            .setSilent(true).setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1001, notif)
     }
@@ -96,8 +114,10 @@ class FloatingToolService : Service() {
         ballLayout = overlayView.findViewById(R.id.ballLayout); bgWebHost = overlayView.findViewById(R.id.bgWebHost)
         panelLayout = overlayView.findViewById(R.id.panelLayout); widgetHeader = overlayView.findViewById(R.id.widgetHeader)
         tvWidgetStatus = overlayView.findViewById(R.id.tvWidgetStatus); btnMin = overlayView.findViewById(R.id.btnMinimizeWidget)
-        btnClose = overlayView.findViewById(R.id.btnCloseWidget); btnWTabLog = overlayView.findViewById(R.id.btnWTabLog)
-        btnWTabWeb = overlayView.findViewById(R.id.btnWTabWeb); wWebContainer = overlayView.findViewById(R.id.wWebContainer)
+        btnClose = overlayView.findViewById(R.id.btnCloseWidget); btnWMainMonitor = overlayView.findViewById(R.id.btnWMainMonitor)
+        btnWMainControl = overlayView.findViewById(R.id.btnWMainControl); wMonitorContainer = overlayView.findViewById(R.id.wMonitorContainer)
+        wControlContainer = overlayView.findViewById(R.id.wControlContainer); btnWSubLog = overlayView.findViewById(R.id.btnWSubLog)
+        btnWSubWeb = overlayView.findViewById(R.id.btnWSubWeb); wWebContainer = overlayView.findViewById(R.id.wWebContainer)
         wLogScrollView = overlayView.findViewById(R.id.wLogScrollView); wTvLog = overlayView.findViewById(R.id.wTvLog)
         wEtEmail = overlayView.findViewById(R.id.wEtEmail); wEtUsername = overlayView.findViewById(R.id.wEtUsername)
         wEtPassword = overlayView.findViewById(R.id.wEtPassword); wBtnStart = overlayView.findViewById(R.id.wBtnStart)
@@ -135,7 +155,8 @@ class FloatingToolService : Service() {
         isPanelOpen = true; ballLayout.visibility = View.GONE; panelLayout.visibility = View.VISIBLE
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         wm.updateViewLayout(overlayView, params)
-        showWidgetLogTab()
+        // Open Control tab first (not Live Log!)
+        showControlMainTab()
         if (wEtEmail.text.isNullOrEmpty() && ToolEngine.savedEmail.isNotEmpty()) wEtEmail.setText(ToolEngine.savedEmail)
         if (wEtUsername.text.isNullOrEmpty() && ToolEngine.savedUsername.isNotEmpty()) wEtUsername.setText(ToolEngine.savedUsername)
         if (wEtPassword.text.isNullOrEmpty() && ToolEngine.savedPassword.isNotEmpty()) wEtPassword.setText(ToolEngine.savedPassword)
@@ -149,24 +170,46 @@ class FloatingToolService : Service() {
         ToolEngine.attachWebViewTo(this, bgWebHost)
     }
 
-    private fun showWidgetLogTab() {
-        isWidgetWebTab = false; wLogScrollView.bringToFront()
-        btnWTabLog.setBackgroundResource(R.drawable.btn_primary); btnWTabLog.setTextColor(Color.WHITE)
-        btnWTabWeb.setBackgroundResource(R.drawable.btn_dark); btnWTabWeb.setTextColor(Color.parseColor("#D1D5DB"))
+    private fun showControlMainTab() {
+        isMonitorTab = false
+        wControlContainer.bringToFront()
+        btnWMainControl.setBackgroundResource(R.drawable.btn_primary); btnWMainControl.setTextColor(Color.WHITE)
+        btnWMainMonitor.setBackgroundResource(R.drawable.btn_dark); btnWMainMonitor.setTextColor(Color.parseColor("#D1D5DB"))
         ToolEngine.attachWebViewTo(this, bgWebHost)
     }
 
-    private fun showWidgetWebTab() {
-        isWidgetWebTab = true; ToolEngine.attachWebViewTo(this, wWebContainer); wWebContainer.bringToFront()
-        btnWTabWeb.setBackgroundResource(R.drawable.btn_primary); btnWTabWeb.setTextColor(Color.WHITE)
-        btnWTabLog.setBackgroundResource(R.drawable.btn_dark); btnWTabLog.setTextColor(Color.parseColor("#D1D5DB"))
+    private fun showMonitorMainTab() {
+        isMonitorTab = true
+        wMonitorContainer.bringToFront()
+        btnWMainMonitor.setBackgroundResource(R.drawable.btn_primary); btnWMainMonitor.setTextColor(Color.WHITE)
+        btnWMainControl.setBackgroundResource(R.drawable.btn_dark); btnWMainControl.setTextColor(Color.parseColor("#D1D5DB"))
+        // Always open Live Log first when entering Monitor tab
+        showSubLogTab()
+    }
+
+    private fun showSubLogTab() {
+        isSubWebTab = false
+        wLogScrollView.bringToFront()
+        btnWSubLog.setBackgroundResource(R.drawable.btn_primary); btnWSubLog.setTextColor(Color.WHITE)
+        btnWSubWeb.setBackgroundResource(R.drawable.btn_dark); btnWSubWeb.setTextColor(Color.parseColor("#D1D5DB"))
+        ToolEngine.attachWebViewTo(this, bgWebHost)
+    }
+
+    private fun showSubWebTab() {
+        isSubWebTab = true
+        ToolEngine.attachWebViewTo(this, wWebContainer)
+        wWebContainer.bringToFront()
+        btnWSubWeb.setBackgroundResource(R.drawable.btn_primary); btnWSubWeb.setTextColor(Color.WHITE)
+        btnWSubLog.setBackgroundResource(R.drawable.btn_dark); btnWSubLog.setTextColor(Color.parseColor("#D1D5DB"))
     }
 
     private fun setupActions() {
         btnMin.setOnClickListener { minimizeToBall() }
         btnClose.setOnClickListener { stopSelf() }
-        btnWTabLog.setOnClickListener { showWidgetLogTab() }
-        btnWTabWeb.setOnClickListener { showWidgetWebTab() }
+        btnWMainMonitor.setOnClickListener { showMonitorMainTab() }
+        btnWMainControl.setOnClickListener { showControlMainTab() }
+        btnWSubLog.setOnClickListener { showSubLogTab() }
+        btnWSubWeb.setOnClickListener { showSubWebTab() }
         wBtnStart.setOnClickListener { ToolEngine.startLogin(this, wEtEmail.text.toString(), wEtUsername.text.toString(), wEtPassword.text.toString()) }
         wBtnStop.setOnClickListener { ToolEngine.stopByUser() }
         wBtnReset.setOnClickListener { ToolEngine.resetSession(this); wEtCode.setText("") }
@@ -178,11 +221,25 @@ class FloatingToolService : Service() {
     private fun syncFromEngine() {
         tvWidgetStatus.text = "Sahad ${ToolEngine.statusText}"
         val fl = ToolEngine.logBuffer.toString()
-        if (fl.length != lastLogLen) { lastLogLen = fl.length; wTvLog.text = fl.ifEmpty { "Ready." } }
+        if (fl.length != lastLogLen) {
+            lastLogLen = fl.length
+            val child = wLogScrollView.getChildAt(0)
+            val atBottom = child == null || (child.bottom <= wLogScrollView.height + wLogScrollView.scrollY + 80)
+            wTvLog.text = fl.ifEmpty { "Ready." }
+            if (atBottom) {
+                wLogScrollView.post {
+                    val c = wLogScrollView.getChildAt(0)
+                    if (c != null) wLogScrollView.scrollTo(0, (c.bottom - wLogScrollView.height).coerceAtLeast(0))
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
-        isServiceRunning = false; ToolEngine.removeListener(engineListener)
+        isServiceRunning = false
+        if (instance === this) instance = null
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        ToolEngine.removeListener(engineListener)
         try { wm.removeView(overlayView) } catch (_: Exception) {}
         super.onDestroy()
     }

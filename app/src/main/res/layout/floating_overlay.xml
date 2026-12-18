@@ -15,13 +15,14 @@
 
     <LinearLayout
         android:id="@+id/panelLayout"
-        android:layout_width="346dp"
+        android:layout_width="296dp"
         android:layout_height="wrap_content"
         android:background="@drawable/card_bg"
         android:orientation="vertical"
-        android:padding="8dp"
+        android:padding="10dp"
         android:visibility="gone">
 
+        <!-- Draggable Header -->
         <LinearLayout
             android:id="@+id/widgetHeader"
             android:layout_width="match_parent"
@@ -36,38 +37,68 @@
             <Button android:id="@+id/btnCloseWidget" android:layout_width="32dp" android:layout_height="26dp" android:background="@drawable/btn_gold" android:padding="0dp" android:text="✖" android:textColor="#FFFFFF" android:textSize="11sp" />
         </LinearLayout>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="304dp" android:baselineAligned="false" android:orientation="horizontal">
-            <!-- Left Column: Tab 1 = Log | Tab 2 = WebView -->
-            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="#0B1120" android:orientation="vertical" android:padding="6dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="30dp" android:layout_marginBottom="6dp" android:orientation="horizontal">
-                    <Button android:id="@+id/btnWTabLog" android:layout_width="0dp" android:layout_height="28dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:padding="0dp" android:text="📜 Log" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
-                    <Button android:id="@+id/btnWTabWeb" android:layout_width="0dp" android:layout_height="28dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🌐 Web" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="11sp" android:textStyle="bold" />
+        <!-- Widget Top 2 Main Tabs: Left = Log & Web | Right = Control (Default) -->
+        <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:layout_marginBottom="8dp" android:orientation="horizontal">
+            <Button android:id="@+id/btnWMainMonitor" android:layout_width="0dp" android:layout_height="34dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="📊 Log &amp; Web" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="12sp" android:textStyle="bold" />
+            <Button android:id="@+id/btnWMainControl" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:padding="0dp" android:text="🛠️ Control" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Content Frame -->
+        <FrameLayout android:layout_width="match_parent" android:layout_height="310dp">
+
+            <!-- Left Main Tab: Monitor (2 Sub-Tabs: Live Log [First] | WebView [Second]) -->
+            <LinearLayout
+                android:id="@+id/wMonitorContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#0B1120"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:padding="6dp">
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:layout_marginBottom="6dp" android:orientation="horizontal">
+                    <Button android:id="@+id/btnWSubLog" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:padding="0dp" android:text="📜 Live Log" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+                    <Button android:id="@+id/btnWSubWeb" android:layout_width="0dp" android:layout_height="30dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🌐 WebView" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="11sp" android:textStyle="bold" />
                 </LinearLayout>
+
                 <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
                     <FrameLayout android:id="@+id/wWebContainer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:clickable="true" android:focusable="true" />
-                    <com.sahad.toolpro.NoJumpScrollView android:id="@+id/wLogScrollView" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/input_bg" android:clickable="true" android:focusable="true" android:nestedScrollingEnabled="true" android:padding="6dp">
-                        <TextView android:id="@+id/wTvLog" android:layout_width="match_parent" android:layout_height="wrap_content" android:focusable="false" android:focusableInTouchMode="false" android:fontFamily="monospace" android:text="Ready." android:textColor="#A7F3D0" android:textSize="9.5sp" />
+                    <com.sahad.toolpro.NoJumpScrollView android:id="@+id/wLogScrollView" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/input_bg" android:clickable="true" android:focusable="true" android:nestedScrollingEnabled="true" android:padding="8dp">
+                        <TextView android:id="@+id/wTvLog" android:layout_width="match_parent" android:layout_height="wrap_content" android:focusable="false" android:focusableInTouchMode="false" android:fontFamily="monospace" android:text="Ready." android:textColor="#A7F3D0" android:textSize="10.5sp" />
                     </com.sahad.toolpro.NoJumpScrollView>
                 </FrameLayout>
             </LinearLayout>
 
-            <!-- Right Column: Inputs & Controls -->
-            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="#0B1120" android:orientation="vertical" android:padding="6dp">
-                <EditText android:id="@+id/wEtEmail" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginBottom="5dp" android:background="@drawable/input_bg" android:hint="Email" android:inputType="textEmailAddress" android:paddingHorizontal="8dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="11sp" />
-                <EditText android:id="@+id/wEtUsername" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginBottom="5dp" android:background="@drawable/input_bg" android:hint="Username" android:inputType="text" android:paddingHorizontal="8dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="11sp" />
-                <EditText android:id="@+id/wEtPassword" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginBottom="6dp" android:background="@drawable/input_bg" android:hint="Password" android:inputType="textPassword" android:paddingHorizontal="8dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="11sp" />
-                <LinearLayout android:layout_width="match_parent" android:layout_height="33dp" android:layout_marginBottom="7dp" android:orientation="horizontal">
-                    <Button android:id="@+id/wBtnStart" android:layout_width="0dp" android:layout_height="33dp" android:layout_marginEnd="4dp" android:layout_weight="1.8" android:background="@drawable/btn_primary" android:padding="0dp" android:text="🚀 Start" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
-                    <Button android:id="@+id/wBtnStop" android:layout_width="0dp" android:layout_height="33dp" android:layout_marginEnd="4dp" android:layout_weight="0.8" android:background="@drawable/btn_gold" android:padding="0dp" android:text="🛑" android:textColor="#FFFFFF" android:textSize="11sp" />
-                    <Button android:id="@+id/wBtnReset" android:layout_width="0dp" android:layout_height="33dp" android:layout_weight="0.8" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🧹" android:textColor="#D1D5DB" android:textSize="11sp" />
+            <!-- Right Main Tab: Control (Default Opening Screen) -->
+            <LinearLayout
+                android:id="@+id/wControlContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="#0B1120"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <EditText android:id="@+id/wEtEmail" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginBottom="6dp" android:background="@drawable/input_bg" android:hint="Email (অথবা নিচে Username)" android:inputType="textEmailAddress" android:paddingHorizontal="10dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="12sp" />
+                <EditText android:id="@+id/wEtUsername" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginBottom="6dp" android:background="@drawable/input_bg" android:hint="Username" android:inputType="text" android:paddingHorizontal="10dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="12sp" />
+                <EditText android:id="@+id/wEtPassword" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginBottom="8dp" android:background="@drawable/input_bg" android:hint="Password" android:inputType="textPassword" android:paddingHorizontal="10dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="12sp" />
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginBottom="10dp" android:orientation="horizontal">
+                    <Button android:id="@+id/wBtnStart" android:layout_width="0dp" android:layout_height="36dp" android:layout_marginEnd="6dp" android:layout_weight="1.8" android:background="@drawable/btn_primary" android:padding="0dp" android:text="🚀 Start Login" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                    <Button android:id="@+id/wBtnStop" android:layout_width="0dp" android:layout_height="36dp" android:layout_marginEnd="6dp" android:layout_weight="0.8" android:background="@drawable/btn_gold" android:padding="0dp" android:text="🛑" android:textColor="#FFFFFF" android:textSize="12sp" />
+                    <Button android:id="@+id/wBtnReset" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="0.8" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🧹" android:textColor="#D1D5DB" android:textSize="12sp" />
                 </LinearLayout>
-                <EditText android:id="@+id/wEtCode" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginBottom="5dp" android:background="@drawable/input_bg" android:hint="OTP Code" android:inputType="text" android:paddingHorizontal="8dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="11sp" />
-                <Button android:id="@+id/wBtnPasteSubmit" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginBottom="7dp" android:background="@drawable/btn_green" android:padding="0dp" android:text="📋 Paste &amp; Submit" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
-                <LinearLayout android:layout_width="match_parent" android:layout_height="33dp" android:orientation="horizontal">
-                    <Button android:id="@+id/wBtnCopyKey" android:layout_width="0dp" android:layout_height="33dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🔑 Key" android:textAllCaps="false" android:textColor="#FDE68A" android:textSize="11sp" />
-                    <Button android:id="@+id/wBtnCopyCookies" android:layout_width="0dp" android:layout_height="33dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🍪 Cookie" android:textAllCaps="false" android:textColor="#A7F3D0" android:textSize="11sp" />
+
+                <EditText android:id="@+id/wEtCode" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginBottom="6dp" android:background="@drawable/input_bg" android:hint="OTP Code (ফাঁকা রাখলে অটো পেস্ট)" android:inputType="text" android:paddingHorizontal="10dp" android:singleLine="true" android:textColor="#F9FAFB" android:textColorHint="#6B7280" android:textSize="12sp" />
+                <Button android:id="@+id/wBtnPasteSubmit" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginBottom="10dp" android:background="@drawable/btn_green" android:padding="0dp" android:text="📋 Paste &amp; Submit" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal">
+                    <Button android:id="@+id/wBtnCopyKey" android:layout_width="0dp" android:layout_height="36dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🔑 Copy Key" android:textAllCaps="false" android:textColor="#FDE68A" android:textSize="11sp" />
+                    <Button android:id="@+id/wBtnCopyCookies" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🍪 Copy Cookie" android:textAllCaps="false" android:textColor="#A7F3D0" android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

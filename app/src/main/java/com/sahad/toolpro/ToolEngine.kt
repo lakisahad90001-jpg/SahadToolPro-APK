@@ -70,6 +70,9 @@ object ToolEngine {
             loadWithOverviewMode = true
             userAgentString = WebSettings.getDefaultUserAgent(appCtx).replace("; wv", "")
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, true)
@@ -83,6 +86,15 @@ object ToolEngine {
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) appendLog("⚠️ Load error: ${error?.description}")
+            }
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                appendLog("⚠️ Low RAM renderer reset, recovering...")
+                val p = webView?.parent as? ViewGroup
+                p?.removeView(webView)
+                try { webView?.destroy() } catch (_: Exception) {}
+                webView = null
+                if (p != null) attachWebViewTo(appCtx, p)
+                return true
             }
         }
         webView = wv

@@ -78,7 +78,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause(); totpHandler.removeCallbacks(totpTicker)
-        if (FloatingToolService.isServiceRunning) startService(Intent(this, FloatingToolService::class.java).apply { action = FloatingToolService.ACTION_HOST_WEBVIEW })
+        if (FloatingToolService.isServiceRunning) FloatingToolService.rehostWebView()
     }
 
     private fun bindViews() {
@@ -111,7 +111,7 @@ class MainActivity : AppCompatActivity() {
         isWebViewTabActive = false; toolTabContainer.bringToFront()
         btnTabTool.setBackgroundResource(R.drawable.btn_primary); btnTabTool.setTextColor(Color.WHITE)
         btnTabWebView.setBackgroundResource(R.drawable.btn_dark); btnTabWebView.setTextColor(Color.parseColor("#D1D5DB"))
-        if (FloatingToolService.isServiceRunning) startService(Intent(this, FloatingToolService::class.java).apply { action = FloatingToolService.ACTION_HOST_WEBVIEW })
+        if (FloatingToolService.isServiceRunning) FloatingToolService.rehostWebView()
     }
 
     private fun showWebViewTab() {
@@ -191,7 +191,18 @@ class MainActivity : AppCompatActivity() {
         tvStatusBadge.setTextColor(Color.parseColor(clr))
         tvDoneCount.text = "Done: ${ToolEngine.completedCount}"
         val fl = ToolEngine.logBuffer.toString()
-        if (fl.length != lastLogLen) { lastLogLen = fl.length; tvLog.text = fl.ifEmpty { "Ready." } }
+        if (fl.length != lastLogLen) {
+            lastLogLen = fl.length
+            val child = logScrollView.getChildAt(0)
+            val atBottom = child == null || (child.bottom <= logScrollView.height + logScrollView.scrollY + 80)
+            tvLog.text = fl.ifEmpty { "Ready." }
+            if (atBottom) {
+                logScrollView.post {
+                    val c = logScrollView.getChildAt(0)
+                    if (c != null) logScrollView.scrollTo(0, (c.bottom - logScrollView.height).coerceAtLeast(0))
+                }
+            }
+        }
         if (ToolEngine.extractedKey.isNotEmpty()) {
             tvTotpKeyDisplay.text = ToolEngine.extractedKey
             if (etSecretKey.text.toString().trim() != ToolEngine.extractedKey) etSecretKey.setText(ToolEngine.extractedKey)
