@@ -19,11 +19,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
-import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
@@ -32,7 +31,6 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -54,12 +52,11 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvHeader: TextView
-    private lateinit var btnExpandWebView: Button
-    private lateinit var webViewContainer: FrameLayout
+    private lateinit var btnTabTool: Button
+    private lateinit var btnTabWebView: Button
+    private lateinit var toolTabContainer: FrameLayout
+    private lateinit var webViewTabContainer: FrameLayout
     private lateinit var webView: WebView
-    private lateinit var fullscreenOverlay: LinearLayout
-    private lateinit var fullscreenWebContainer: FrameLayout
-    private lateinit var btnCloseFullscreen: Button
 
     private lateinit var etEmail: EditText
     private lateinit var etUsername: EditText
@@ -87,9 +84,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSaveFile: Button
 
     private val handler = Handler(Looper.getMainLooper())
-    private var isWebViewFullscreen = false
-    private var lastMiniW = 0
-    private var lastMiniH = 0
+    private var isWebViewTabActive = false
     private var isRunning = false
     private var stepRunnable: Runnable? = null
 
@@ -384,11 +379,12 @@ class MainActivity : AppCompatActivity() {
         applyHeaderGradient()
         setupWebView()
         setupListeners()
+        showToolTab()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (isWebViewFullscreen) {
-                    exitWebViewFullscreen()
+                if (isWebViewTabActive) {
+                    showToolTab()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -399,12 +395,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindViews() {
         tvHeader = findViewById(R.id.tvHeader)
-        btnExpandWebView = findViewById(R.id.btnExpandWebView)
-        webViewContainer = findViewById(R.id.webViewContainer)
+        btnTabTool = findViewById(R.id.btnTabTool)
+        btnTabWebView = findViewById(R.id.btnTabWebView)
+        toolTabContainer = findViewById(R.id.toolTabContainer)
+        webViewTabContainer = findViewById(R.id.webViewTabContainer)
         webView = findViewById(R.id.webView)
-        fullscreenOverlay = findViewById(R.id.fullscreenOverlay)
-        fullscreenWebContainer = findViewById(R.id.fullscreenWebContainer)
-        btnCloseFullscreen = findViewById(R.id.btnCloseFullscreen)
 
         etEmail = findViewById(R.id.etEmail)
         etUsername = findViewById(R.id.etUsername)
@@ -465,27 +460,9 @@ class MainActivity : AppCompatActivity() {
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(webView, true)
 
-        // Independent scrolling inside Live Log and Live WebView
         logScrollView.setOnTouchListener { v, _ ->
             v.parent.requestDisallowInterceptTouchEvent(true)
             false
-        }
-        webView.setOnTouchListener { v, _ ->
-            v.parent.requestDisallowInterceptTouchEvent(true)
-            false
-        }
-
-        // Responsive scaling inside the right-hand mini WebView card
-        webViewContainer.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-            if (!isWebViewFullscreen) {
-                val cw = right - left - webViewContainer.paddingLeft - webViewContainer.paddingRight
-                val ch = bottom - top - webViewContainer.paddingTop - webViewContainer.paddingBottom
-                if (cw > 20 && ch > 20 && (cw != lastMiniW || ch != lastMiniH)) {
-                    lastMiniW = cw
-                    lastMiniH = ch
-                    applyMiniWebViewScale(cw, ch)
-                }
-            }
         }
 
         webView.webChromeClient = WebChromeClient()
@@ -503,61 +480,41 @@ class MainActivity : AppCompatActivity() {
                     appendLog("🌐 Loaded: ${url.take(55)}")
                 }
             }
-        }
-    }
 
-    private fun applyMiniWebViewScale(containerW: Int, containerH: Int) {
-        val density = resources.displayMetrics.density
-        val virtualW = (360f * density).toInt().coerceAtLeast(containerW)
-        val scale = containerW.toFloat() / virtualW.toFloat()
-        val virtualH = (containerH.toFloat() / scale).toInt().coerceAtLeast(containerH)
-
-        webView.layoutParams = FrameLayout.LayoutParams(virtualW, virtualH)
-        webView.pivotX = 0f
-        webView.pivotY = 0f
-        webView.scaleX = scale
-        webView.scaleY = scale
-    }
-
-    private fun enterWebViewFullscreen() {
-        if (isWebViewFullscreen) return
-        isWebViewFullscreen = true
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webView.scaleX = 1.0f
-        webView.scaleY = 1.0f
-        webView.layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        fullscreenWebContainer.addView(webView)
-        fullscreenOverlay.visibility = View.VISIBLE
-    }
-
-    private fun exitWebViewFullscreen() {
-        if (!isWebViewFullscreen) return
-        isWebViewFullscreen = false
-        fullscreenOverlay.visibility = View.GONE
-        (webView.parent as? ViewGroup)?.removeView(webView)
-        webViewContainer.addView(webView)
-        webViewContainer.post {
-            val cw = webViewContainer.width - webViewContainer.paddingLeft - webViewContainer.paddingRight
-            val ch = webViewContainer.height - webViewContainer.paddingTop - webViewContainer.paddingBottom
-            if (cw > 20 && ch > 20) {
-                lastMiniW = cw
-                lastMiniH = ch
-                applyMiniWebViewScale(cw, ch)
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    appendLog("⚠️ Load error: ${error?.description}")
+                }
             }
         }
     }
 
-    private fun setupListeners() {
-        btnExpandWebView.setOnClickListener {
-            enterWebViewFullscreen()
-        }
+    private fun showToolTab() {
+        isWebViewTabActive = false
+        toolTabContainer.bringToFront()
+        btnTabTool.setBackgroundResource(R.drawable.btn_primary)
+        btnTabTool.setTextColor(Color.WHITE)
+        btnTabWebView.setBackgroundResource(R.drawable.btn_dark)
+        btnTabWebView.setTextColor(Color.parseColor("#D1D5DB"))
+    }
 
-        btnCloseFullscreen.setOnClickListener {
-            exitWebViewFullscreen()
-        }
+    private fun showWebViewTab() {
+        isWebViewTabActive = true
+        webViewTabContainer.bringToFront()
+        btnTabWebView.setBackgroundResource(R.drawable.btn_primary)
+        btnTabWebView.setTextColor(Color.WHITE)
+        btnTabTool.setBackgroundResource(R.drawable.btn_dark)
+        btnTabTool.setTextColor(Color.parseColor("#D1D5DB"))
+    }
+
+    private fun setupListeners() {
+        btnTabTool.setOnClickListener { showToolTab() }
+        btnTabWebView.setOnClickListener { showWebViewTab() }
 
         btnStop.setOnClickListener {
             if (isRunning) {
@@ -1073,7 +1030,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> {
-                            appendLog("⚠️ X showed 'Oops, something went wrong'. Tap OK in WebView, wait 1 min & tap Start 2FA Setup.")
+                            appendLog("⚠️ X showed 'Oops, something went wrong'. Open WebView tab, tap OK & retry Start 2FA Setup.")
                             stopAutomation()
                         }
                         "clicked", "already_checked" -> {
@@ -1155,7 +1112,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> {
-                            appendLog("⚠️ X showed 'Oops, something went wrong'. Tap OK in WebView, wait 1 min & tap Start 2FA Setup.")
+                            appendLog("⚠️ X showed 'Oops, something went wrong'. Open WebView tab, tap OK & retry Start 2FA Setup.")
                             stopAutomation()
                         }
                         "send_code_clicked" -> {
@@ -1238,7 +1195,7 @@ class MainActivity : AppCompatActivity() {
                 evalJs(js) { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> {
-                            appendLog("⚠️ X Error on QR page. Tap OK & retry Start 2FA Setup.")
+                            appendLog("⚠️ X Error on QR page. Open WebView tab, tap OK & retry Start 2FA Setup.")
                             stopAutomation()
                         }
                         "key_found" -> {
@@ -1599,7 +1556,6 @@ class MainActivity : AppCompatActivity() {
     private fun appendLog(msg: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val line = "[$time] $msg\n"
-        // Freeze scroll: append text without ever forcing scroll position
         tvLog.append(line)
     }
 
