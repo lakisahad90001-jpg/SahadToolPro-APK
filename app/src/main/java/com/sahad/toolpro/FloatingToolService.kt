@@ -54,6 +54,8 @@ class FloatingToolService : Service() {
     private lateinit var wBtnPasteSubmit: Button
     private lateinit var wBtnCopyKey: Button
     private lateinit var wBtnCopyCookies: Button
+    private lateinit var wBtnTgLogin: Button
+    private lateinit var wBtnTgAutoBot: Button
 
     private var isPanelOpen = false
     private var isMonitorTab = false
@@ -86,6 +88,14 @@ class FloatingToolService : Service() {
         ToolEngine.attachWebViewTo(this, bgWebHost)
         ToolEngine.addListener(engineListener)
         syncFromEngine()
+        val codeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                val code = i?.getStringExtra(TelegramBridgeActivity.EXTRA_CODE) ?: return
+                wEtCode.setText(code)
+                ToolEngine.submitCode(this@FloatingToolService, code) { wEtCode.setText("") }
+            }
+        }
+        registerReceiver(codeReceiver, IntentFilter(TelegramBridgeActivity.ACTION_CODE_FOUND))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -216,6 +226,16 @@ class FloatingToolService : Service() {
         wBtnPasteSubmit.setOnClickListener { ToolEngine.submitCode(this, wEtCode.text.toString()) { wEtCode.setText("") } }
         wBtnCopyKey.setOnClickListener { if (ToolEngine.extractedKey.isNotEmpty()) ToolEngine.copyToClipboard("2FA Key", ToolEngine.extractedKey) else ToolEngine.toast("No Key yet") }
         wBtnCopyCookies.setOnClickListener { ToolEngine.extractCookiesNow(); if (ToolEngine.extractedCookies.isNotEmpty()) ToolEngine.copyToClipboard("X Cookies", ToolEngine.extractedCookies) else ToolEngine.toast("No cookies yet") }
+        wBtnTgLogin.setOnClickListener {
+            startActivity(Intent(this, TelegramBridgeActivity::class.java).apply {
+                putExtra(TelegramBridgeActivity.EXTRA_MODE, TelegramBridgeActivity.MODE_LOGIN)
+            })
+        }
+        wBtnTgAutoBot.setOnClickListener {
+            startActivity(Intent(this, TelegramBridgeActivity::class.java).apply {
+                putExtra(TelegramBridgeActivity.EXTRA_MODE, TelegramBridgeActivity.MODE_AUTO)
+            })
+        }
     }
 
     private fun syncFromEngine() {

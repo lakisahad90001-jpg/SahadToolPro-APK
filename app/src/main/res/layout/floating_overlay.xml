@@ -37,16 +37,14 @@
             <Button android:id="@+id/btnCloseWidget" android:layout_width="32dp" android:layout_height="26dp" android:background="@drawable/btn_gold" android:padding="0dp" android:text="✖" android:textColor="#FFFFFF" android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Widget Top 2 Main Tabs: Left = Log & Web | Right = Control (Default) -->
+        <!-- Widget Top 2 Main Tabs -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="34dp" android:layout_marginBottom="8dp" android:orientation="horizontal">
             <Button android:id="@+id/btnWMainMonitor" android:layout_width="0dp" android:layout_height="34dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="📊 Log &amp; Web" android:textAllCaps="false" android:textColor="#D1D5DB" android:textSize="12sp" android:textStyle="bold" />
             <Button android:id="@+id/btnWMainControl" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:padding="0dp" android:text="🛠️ Control" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Content Frame -->
         <FrameLayout android:layout_width="match_parent" android:layout_height="310dp">
 
-            <!-- Left Main Tab: Monitor (2 Sub-Tabs: Live Log [First] | WebView [Second]) -->
             <LinearLayout
                 android:id="@+id/wMonitorContainer"
                 android:layout_width="match_parent"
@@ -70,7 +68,6 @@
                 </FrameLayout>
             </LinearLayout>
 
-            <!-- Right Main Tab: Control (Default Opening Screen) -->
             <LinearLayout
                 android:id="@+id/wControlContainer"
                 android:layout_width="match_parent"
@@ -97,6 +94,12 @@
                 <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:orientation="horizontal">
                     <Button android:id="@+id/wBtnCopyKey" android:layout_width="0dp" android:layout_height="36dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🔑 Copy Key" android:textAllCaps="false" android:textColor="#FDE68A" android:textSize="11sp" />
                     <Button android:id="@+id/wBtnCopyCookies" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="🍪 Copy Cookie" android:textAllCaps="false" android:textColor="#A7F3D0" android:textSize="11sp" />
+                </LinearLayout>
+
+                <!-- NEW: Telegram Buttons -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="8dp" android:orientation="horizontal">
+                    <Button android:id="@+id/wBtnTgLogin" android:layout_width="0dp" android:layout_height="36dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:background="@drawable/btn_dark" android:padding="0dp" android:text="✈️ TG Login" android:textAllCaps="false" android:textColor="#38BDF8" android:textSize="11sp" android:textStyle="bold" />
+                    <Button android:id="@+id/wBtnTgAutoBot" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1" android:background="@drawable/btn_primary" android:padding="0dp" android:text="🤖 TG Auto Bot" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </FrameLayout>
