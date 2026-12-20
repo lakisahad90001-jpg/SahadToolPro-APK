@@ -128,13 +128,20 @@ class TgSession(val index: Int) {
         }
     }
 
+    private fun replyBtnsKey(m: TdApi.Message): String {
+        val rm = m.replyMarkup as? TdApi.ReplyMarkupShowKeyboard ?: return ""
+        return rm.rows?.flatMap { it.toList() }?.joinToString("|") { it.text } ?: ""
+    }
+
     private fun recordMessage(m: TdApi.Message) {
         val prev = messagesById[m.id]
         val prevText = prev?.let { extractText(it) } ?: ""
         val newText = extractText(m)
         val prevBtns = prev?.let { listInlineButtons(it).joinToString("|") { b -> b.text } } ?: ""
         val newBtns = listInlineButtons(m).joinToString("|") { b -> b.text }
-        if (prev == null || prevText != newText || prevBtns != newBtns || prev.replyMarkup?.constructor != m.replyMarkup?.constructor) {
+        val prevR = prev?.let { replyBtnsKey(it) } ?: ""
+        val newR = replyBtnsKey(m)
+        if (prev == null || prevText != newText || prevBtns != newBtns || prevR != newR) {
             messagesById[m.id] = m
             msgSeq++
             msgUpdatedSeq[m.id] = msgSeq
@@ -314,6 +321,12 @@ class TgSession(val index: Int) {
         if (hist is TdApi.Messages) {
             hist.messages?.forEach { m -> recordMessage(m) }
         }
+        val chatObj = sendTd(TdApi.GetChat().apply { this.chatId = chatId }) as? TdApi.Chat
+        val rmId = chatObj?.replyMarkupMessageId ?: 0L
+        if (rmId != 0L) {
+            val rmMsg = sendTd(TdApi.GetMessage().apply { this.chatId = chatId; this.messageId = rmId }) as? TdApi.Message
+            if (rmMsg != null) recordMessage(rmMsg)
+        }
     }
 
     private suspend fun ensureBotChat(): Long {
@@ -340,28 +353,9 @@ class TgSession(val index: Int) {
         return rm.rows?.flatMap { it.toList() } ?: emptyList()
     }
 
-    private suspend fun getReplyKeyboardButtons(chatId: Long): List<String> {
-        val fromMsgs = latestBotMessages(chatId)
-            .mapNotNull { it.replyMarkup as? TdApi.ReplyMarkupShowKeyboard }
-            .firstOrNull()
-            ?.rows?.flatMap { it.toList() }?.map { it.text } ?: emptyList()
-        if (fromMsgs.isNotEmpty()) return fromMsgs
-
-        val chatObj = sendTd(TdApi.GetChat().apply { this.chatId = chatId }) as? TdApi.Chat
-        val rmId = chatObj?.replyMarkupMessageId ?: 0L
-        if (rmId != 0L) {
-            val rmMsg = sendTd(TdApi.GetMessage().apply { this.chatId = chatId; this.messageId = rmId }) as? TdApi.Message
-            if (rmMsg != null) recordMessage(rmMsg)
-            val rm = rmMsg?.replyMarkup as? TdApi.ReplyMarkupShowKeyboard
-            return rm?.rows?.flatMap { it.toList() }?.map { it.text } ?: emptyList()
-        }
-        return emptyList()
-    }
-
-    private suspend fun findReplyKeyboardButtonText(chatId: Long, keyword: String): String? {
-        val btns = getReplyKeyboardButtons(chatId)
-        return btns.firstOrNull { it.equals(keyword, ignoreCase = true) }
-            ?: btns.firstOrNull { it.contains(keyword, ignoreCase = true) }
+    private fun listReplyButtons(m: TdApi.Message): List<String> {
+        val rm = m.replyMarkup as? TdApi.ReplyMarkupShowKeyboard ?: return emptyList()
+        return rm.rows?.flatMap { it.toList() }?.map { it.text } ?: emptyList()
     }
 
     private suspend fun sendBotText(chatId: Long, text: String) {
@@ -391,6 +385,15 @@ class TgSession(val index: Int) {
             .filter { it.chatId == chatId && !it.isOutgoing }
             .sortedByDescending { it.id }
 
+    private fun matchBtnText(actual: String, keyword: String): Boolean {
+        val a = actual.trim()
+        val k = keyword.trim()
+        if (a.equals(k, ignoreCase = true) || a.contains(k, ignoreCase = true)) return true
+        // যদি ইউজার ইমোজি-সহ সেভ করে থাকেন, ইমোজি বাদে শুধু মূল শব্দও ম্যাচ করানো
+        val kNoEmoji = k.replace(Regex("[^\\p{L}\\p{N}\\s().$]+"), "").trim()
+        return kNoEmoji.length >= 3 && a.contains(kNoEmoji, ignoreCase = true)
+    }
+
     private suspend fun waitAndClickInlineButton(
         chatId: Long,
         minSeq: Long,
@@ -413,25 +416,98 @@ class TgSession(val index: Int) {
                 }
             }
             polls++
-            if (polls % 3 == 0) refreshChatHistory(chatId, 8)
+            if (polls % 3 == 0) refreshChatHistory(chatId, 10)
             delay(450)
         }
         return null
     }
 
-    // 🔍 লাইভ বট স্ক্যানার (বর্তমানে বটের সামনে থাকা সব বাটন বের করে আনবে)
+    // Inline + Reply Keyboard দুটোতেই একসাথে অপেক্ষা করে ক্লিক/প্রেস করা
+    // রিটার্ন: Pair(কোন বাটন টেক্সট ক্লিক হয়েছে, ক্লিক করার ঠিক আগের msgSeq)
+    private suspend fun waitAndTriggerAnyButton(
+        chatId: Long,
+        keyword: String,
+        minSeq: Long,
+        timeoutMs: Long = 20_000,
+        allowActiveKeyboard: Boolean = false,
+        onLog: (String) -> Unit
+    ): Pair<String, Long> {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var polls = 0
+        refreshChatHistory(chatId, 10)
+
+        while (System.currentTimeMillis() < deadline) {
+            val msgs = latestBotMessages(chatId)
+
+            // ১) নতুন বা এডিটেড Inline বাটন চেক
+            for (m in msgs) {
+                val seq = msgUpdatedSeq[m.id] ?: 0L
+                if (seq < minSeq) continue
+                val btn = listInlineButtons(m).firstOrNull { matchBtnText(it.text, keyword) }
+                if (btn != null) {
+                    val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
+                    if (!clickedButtonKeys.contains(key)) {
+                        val nextMinSeq = msgSeq + 1
+                        if (clickInlineButtonOnce(m, btn)) {
+                            onLog("🤖 [TG$index] Clicked '${btn.text.trim()}'")
+                            return btn.text.trim() to nextMinSeq
+                        }
+                    }
+                }
+            }
+
+            // ২) নতুন আসা Reply Keyboard বাটন চেক (যেমন 📋 Tasks, 🍪 ($0.0350), 🐦 Create Twitter...)
+            for (m in msgs) {
+                val seq = msgUpdatedSeq[m.id] ?: 0L
+                if (seq < minSeq) continue
+                val rBtn = listReplyButtons(m).firstOrNull { matchBtnText(it, keyword) }
+                if (rBtn != null) {
+                    val nextMinSeq = msgSeq + 1
+                    sendBotText(chatId, rBtn)
+                    onLog("🤖 [TG$index] Pressed '$rBtn'")
+                    return rBtn to nextMinSeq
+                }
+            }
+
+            // প্রথম ধাপের জন্য অ্যাক্টিভ বটম কিবোর্ড চেক
+            if (allowActiveKeyboard) {
+                val activeKb = msgs.firstOrNull { listReplyButtons(it).isNotEmpty() }
+                val rBtn = activeKb?.let { listReplyButtons(it).firstOrNull { b -> matchBtnText(b, keyword) } }
+                if (rBtn != null) {
+                    val nextMinSeq = msgSeq + 1
+                    sendBotText(chatId, rBtn)
+                    onLog("🤖 [TG$index] Pressed '$rBtn'")
+                    return rBtn to nextMinSeq
+                }
+            }
+
+            polls++
+            if (polls % 3 == 0) refreshChatHistory(chatId, 10)
+            delay(450)
+        }
+
+        val latestMsgs = latestBotMessages(chatId).take(3)
+        val inlineSeen = latestMsgs.flatMap { listInlineButtons(it) }.joinToString(", ") { it.text }
+        val replySeen = latestMsgs.firstOrNull { listReplyButtons(it).isNotEmpty() }?.let { listReplyButtons(it) }?.joinToString(", ") ?: ""
+        onLog("ℹ️ [TG$index] Seen Inline=[$inlineSeen] | KB=[$replySeen]")
+        error("Button '$keyword' not found")
+    }
+
     suspend fun scanLiveButtons(): BotScanResult = withContext(Dispatchers.IO) {
         val chatId = ensureBotChat()
-        refreshChatHistory(chatId, 10)
+        refreshChatHistory(chatId, 12)
         val result = mutableListOf<LiveBotButton>()
         val seen = HashSet<String>()
 
-        for (rk in getReplyKeyboardButtons(chatId)) {
-            if (seen.add("R:$rk")) {
-                result.add(LiveBotButton(rk, true, chatId, 0L, null))
+        val recent = latestBotMessages(chatId).take(6)
+        val activeReply = recent.firstOrNull { listReplyButtons(it).isNotEmpty() }
+        if (activeReply != null) {
+            for (rk in listReplyButtons(activeReply)) {
+                if (seen.add("R:$rk")) {
+                    result.add(LiveBotButton(rk, true, chatId, 0L, null))
+                }
             }
         }
-        val recent = latestBotMessages(chatId).take(5)
         for (m in recent) {
             for (btn in listInlineButtons(m)) {
                 val cb = btn.type as? TdApi.InlineKeyboardButtonTypeCallback ?: continue
@@ -458,55 +534,33 @@ class TgSession(val index: Int) {
         }
     }
 
-    private suspend fun executeDynamicStep(
-        chatId: Long,
-        keyword: String,
-        minSeq: Long,
-        onLog: (String) -> Unit
-    ): String {
-        val kw = keyword.trim()
-        // ১) আগে নিচের Reply Keyboard বাটন চেক করা (যেমন 📋 Tasks)
-        val replyBtn = findReplyKeyboardButtonText(chatId, kw)
-        if (replyBtn != null) {
-            onLog("🤖 [TG$index] Pressing '$replyBtn'...")
-            sendBotText(chatId, replyBtn)
-            return replyBtn
-        }
-        // ২) না থাকলে ইনলাইন বাটনের জন্য অপেক্ষা করে ১ বার ক্লিক করা
-        val hit = waitAndClickInlineButton(chatId, minSeq, 18_000) { t ->
-            t.equals(kw, ignoreCase = true) || t.contains(kw, ignoreCase = true)
-        }
-        if (hit != null) {
-            onLog("🤖 [TG$index] Clicked '${hit.second}'")
-            return hit.second
-        }
-        // যদি না মেলে, ডিবাগের জন্য বটে কী বাটন দেখা যাচ্ছে তা লগ করা
-        val visibleBtns = latestBotMessages(chatId).take(2).flatMap { listInlineButtons(it) }.joinToString(", ") { it.text }
-        if (visibleBtns.isNotBlank()) onLog("ℹ️ [TG$index] Bot buttons seen: $visibleBtns")
-        error("Button '$kw' not found")
-    }
-
     suspend fun runGetEmailFlow(onLog: (String) -> Unit): ParsedBotCreds = withContext(Dispatchers.IO) {
         val chatId = ensureBotChat()
         val steps = BotFlowStore.snapshotEmailSteps()
         if (steps.isEmpty()) error("No Get Email steps configured!")
 
-        var currentMinSeq = msgSeq + 1
+        var currentMinSeq = 0L
         var lastClickedText = ""
-        var seqBeforeLastClick = currentMinSeq
+        var seqBeforeLastClick = msgSeq + 1
 
         for ((idx, stepKw) in steps.withIndex()) {
-            // যদি আগের বাটনের টেক্সটের মধ্যেই পরের ধাপের লেখা থেকে থাকে (যেমন এক ধাপেই Create Twitter এলে)
             if (idx > 0 && lastClickedText.contains(stepKw, ignoreCase = true)) {
                 continue
             }
-            seqBeforeLastClick = msgSeq + 1
-            lastClickedText = executeDynamicStep(chatId, stepKw, currentMinSeq, onLog)
-            currentMinSeq = seqBeforeLastClick
-            delay(350)
+            val res = waitAndTriggerAnyButton(
+                chatId = chatId,
+                keyword = stepKw,
+                minSeq = if (idx == 0) 0L else currentMinSeq,
+                timeoutMs = 20_000,
+                allowActiveKeyboard = (idx == 0),
+                onLog = onLog
+            )
+            lastClickedText = res.first
+            seqBeforeLastClick = res.second
+            currentMinSeq = res.second
+            delay(300)
         }
 
-        // শেষ বাটনের পর Login / Password / Email মেসেজ পার্স করা
         val deadline = System.currentTimeMillis() + 25_000
         var polls = 0
         while (System.currentTimeMillis() < deadline) {
@@ -529,6 +583,19 @@ class TgSession(val index: Int) {
         error("Account credentials message timeout")
     }
 
+    private fun extract6DigitCodeFromBotMessage(txt: String): String? {
+        val clean = txt.replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("\\b\\d{2}:\\d{2}(:\\d{2})?\\b"), " ")
+        Regex("(?i)(?:code|otp|pin|verification)[^\\d\\n]{0,16}(\\d{6})\\b").find(clean)?.let {
+            return it.groupValues[1]
+        }
+        Regex("\\b(\\d{6})\\b").find(clean)?.let { return it.groupValues[1] }
+        Regex("\\b(\\d{3})[-\\s](\\d{3})\\b").find(clean)?.let {
+            return it.groupValues[1] + it.groupValues[2]
+        }
+        return null
+    }
+
     private suspend fun executeCodeStepsAndRead6Digit(
         steps: List<String>,
         timeoutMs: Long,
@@ -537,50 +604,41 @@ class TgSession(val index: Int) {
         val chatId = ensureBotChat()
         if (steps.isEmpty()) error("No Code steps configured!")
 
+        var currentMinSeq = 0L
+        var seqBeforeLast = msgSeq + 1
         var beforeMaxId = latestBotMessages(chatId).maxOfOrNull { it.id } ?: 0L
-        var minSeq = 0L
 
         for ((idx, kw) in steps.withIndex()) {
-            val replyBtn = findReplyKeyboardButtonText(chatId, kw)
-            if (replyBtn != null) {
-                beforeMaxId = latestBotMessages(chatId).maxOfOrNull { it.id } ?: 0L
-                sendBotText(chatId, replyBtn)
-                onLog("🤖 [TG$index] Pressed '$replyBtn'")
-                minSeq = msgSeq + 1
-                delay(400)
-                continue
-            }
-
-            if (idx == 0) {
-                refreshChatHistory(chatId, 10)
-                val targetMsg = latestBotMessages(chatId).firstOrNull { m ->
-                    listInlineButtons(m).any { it.text.contains(kw, ignoreCase = true) }
-                } ?: error("Button '$kw' not found")
-                val btn = listInlineButtons(targetMsg).first { it.text.contains(kw, ignoreCase = true) }
-                beforeMaxId = latestBotMessages(chatId).maxOfOrNull { it.id } ?: 0L
-                minSeq = msgSeq + 1
-                if (!clickInlineButtonOnce(targetMsg, btn)) error("Button '${btn.text}' already clicked once")
-                onLog("🤖 [TG$index] Clicked '${btn.text}'")
-            } else {
-                beforeMaxId = latestBotMessages(chatId).maxOfOrNull { it.id } ?: 0L
-                val hit = waitAndClickInlineButton(chatId, minSeq, 18_000) { it.contains(kw, ignoreCase = true) }
-                    ?: error("Button '$kw' not found")
-                minSeq = msgSeq + 1
-                onLog("🤖 [TG$index] Clicked '${hit.second}'")
-            }
+            beforeMaxId = latestBotMessages(chatId).maxOfOrNull { it.id } ?: 0L
+            val res = waitAndTriggerAnyButton(
+                chatId = chatId,
+                keyword = kw,
+                minSeq = if (idx == 0) 0L else currentMinSeq,
+                timeoutMs = 20_000,
+                allowActiveKeyboard = (idx == 0),
+                onLog = onLog
+            )
+            seqBeforeLast = res.second
+            currentMinSeq = res.second
+            delay(300)
         }
 
         val deadline = System.currentTimeMillis() + timeoutMs
         var polls = 0
+        val loggedReplies = HashSet<Long>()
         while (System.currentTimeMillis() < deadline) {
-            val newMsgs = latestBotMessages(chatId).filter { it.id > beforeMaxId }
-            for (m in newMsgs) {
+            val msgs = latestBotMessages(chatId)
+            for (m in msgs) {
+                val seq = msgUpdatedSeq[m.id] ?: 0L
+                val isNewOrEdited = m.id > beforeMaxId || seq >= seqBeforeLast
+                if (!isNewOrEdited) continue
+
                 val txt = extractText(m).trim()
                 if (txt.isEmpty()) continue
-                val lower = txt.lowercase()
-                if (lower.contains("please wait") || lower.contains("checking") || lower.contains("fetching") || lower.contains("totp")) continue
-                val clean = txt.replace(Regex("https?://\\S+"), " ")
-                val code = Regex("\\b(\\d{6})\\b").find(clean)?.groupValues?.get(1)
+                if (loggedReplies.add(m.id)) {
+                    onLog("📩 [TG$index] Bot: ${txt.replace("\n", " ").take(65)}")
+                }
+                val code = extract6DigitCodeFromBotMessage(txt)
                 if (code != null) return code
             }
             polls++
@@ -633,7 +691,7 @@ class TgSession(val index: Int) {
         onLog("🍪 [TG$index] Sent X Cookies to bot")
 
         val reg = waitAndClickInlineButton(chatId, seqBefore, 25_000) { t ->
-            t.contains(regKw, ignoreCase = true)
+            matchBtnText(t, regKw)
         }
         if (reg != null) onLog("✅ [TG$index] Clicked '${reg.second}'!")
         else onLog("⚠️ [TG$index] '$regKw' button not seen")
