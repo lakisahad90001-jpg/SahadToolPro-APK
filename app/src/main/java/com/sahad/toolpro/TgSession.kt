@@ -111,8 +111,8 @@ class TgSession(val index: Int) {
                 if (botChatId == 0L || obj.chatId == botChatId) refreshMsg(obj.chatId, obj.messageId)
             }
             is TdApi.UpdateChatReplyMarkup -> {
-                if ((botChatId == 0L || obj.chatId == botChatId) && obj.replyMarkupMessageId != 0L) {
-                    refreshMsg(obj.chatId, obj.replyMarkupMessageId)
+                if ((botChatId == 0L || obj.chatId == botChatId) && obj.replyMarkupMessage != null) {
+                    obj.replyMarkupMessage?.let { m -> messagesById[m.id] = m; msgSeq++; msgUpdatedSeq[m.id] = msgSeq }
                 }
             }
         }
