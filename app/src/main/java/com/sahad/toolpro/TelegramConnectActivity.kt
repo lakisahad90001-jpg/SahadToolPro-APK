@@ -1,5 +1,6 @@
 package com.sahad.toolpro
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -56,7 +57,6 @@ class TelegramConnectActivity : AppCompatActivity() {
             layoutParams = ViewGroup.LayoutParams(-1, -1)
         }
 
-        // Header
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -89,11 +89,26 @@ class TelegramConnectActivity : AppCompatActivity() {
         }
         titleCol.addView(tvTitle)
         titleCol.addView(tvSubStatus)
+
+        val btnBotCmds = Button(this).apply {
+            text = "⚙️ Bot Cmds"
+            isAllCaps = false
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = boxBg("#059669", "#10B981", 8f)
+            setPadding(d(10), 0, d(10), 0)
+            setOnClickListener {
+                startActivity(Intent(this@TelegramConnectActivity, BotFlowActivity::class.java).apply {
+                    putExtra("tg_index", activeTg)
+                })
+            }
+        }
         header.addView(btnBack, LinearLayout.LayoutParams(-2, d(34)))
         header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(btnBotCmds, LinearLayout.LayoutParams(-2, d(34)))
         root.addView(header)
 
-        // TG 1 / TG 2 Switcher
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(d(12), d(10), d(12), d(4))
@@ -174,7 +189,7 @@ class TelegramConnectActivity : AppCompatActivity() {
         card.addView(etPhone, LinearLayout.LayoutParams(-1, d(42)))
 
         card.addView(label("Target Bot Username (without @)"))
-        etBotUser = input("PayGoeasy_bot")
+        etBotUser = input("TakslyBot")
         card.addView(etBotUser, LinearLayout.LayoutParams(-1, d(42)))
 
         val btnSendOtp = Button(this).apply {

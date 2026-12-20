@@ -56,9 +56,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCopyCookies: Button
     private lateinit var btnSaveFile: Button
 
-    // Dynamic TG + 2x Dual Mode controls
     private var btnModeDual: Button? = null
     private var btnMainTgConnect: Button? = null
+    private var btnMainBotCmds: Button? = null
     private var btnMainS1Tg: Button? = null
     private var btnMainS1AutoTg: Button? = null
     private var slot2Panel: LinearLayout? = null
@@ -157,17 +157,16 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         fun mkBtn(lbl: String, w: Float, bg: Int, clr: String): Button = Button(this).apply {
-            text = lbl; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor(clr))
-            setBackgroundResource(bg); setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, d(34), w).apply { marginEnd = d(5) }
+            text = lbl; isAllCaps = false; textSize = 10.5f; setTextColor(Color.parseColor(clr))
+            setBackgroundResource(bg); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(34), w).apply { marginEnd = d(4) }
         }
 
-        // Top TG + 1x/2x Bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, d(6))
         }
-        btnModeDual = mkBtn("Mode: 1x", 0.9f, R.drawable.btn_dark, "#FDE68A").apply {
+        btnModeDual = mkBtn("1x", 0.65f, R.drawable.btn_dark, "#FDE68A").apply {
             setOnClickListener {
                 ToolEngine.dualMode = !ToolEngine.dualMode
                 if (ToolEngine.dualMode) {
@@ -178,25 +177,31 @@ class MainActivity : AppCompatActivity() {
                 syncFromEngine()
             }
         }
-        btnMainTgConnect = mkBtn("✈️ TG Connect", 1.2f, R.drawable.btn_primary, "#FFFFFF").apply {
+        btnMainTgConnect = mkBtn("✈️ TG", 0.85f, R.drawable.btn_primary, "#FFFFFF").apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, TelegramConnectActivity::class.java)) }
         }
-        btnMainS1Tg = mkBtn("TG 1", 0.7f, R.drawable.btn_dark, "#38BDF8").apply {
+        btnMainBotCmds = mkBtn("⚙️ Cmds", 0.95f, R.drawable.btn_dark, "#A7F3D0").apply {
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, BotFlowActivity::class.java).apply {
+                    putExtra("tg_index", TgManager.slot1TgIndex)
+                })
+            }
+        }
+        btnMainS1Tg = mkBtn("TG1", 0.65f, R.drawable.btn_dark, "#38BDF8").apply {
             setOnClickListener {
                 TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1
                 syncFromEngine()
             }
         }
-        btnMainS1AutoTg = mkBtn("🤖 Auto: OFF", 1.1f, R.drawable.btn_dark, "#D1D5DB").apply {
+        btnMainS1AutoTg = mkBtn("🤖 Off", 0.9f, R.drawable.btn_dark, "#D1D5DB").apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
             setOnClickListener {
                 TgManager.setAutoForSlot(0, !TgManager.isAutoEnabledForSlot(0))
                 syncFromEngine()
             }
         }
-        topBar.addView(btnModeDual); topBar.addView(btnMainTgConnect); topBar.addView(btnMainS1Tg); topBar.addView(btnMainS1AutoTg)
+        topBar.addView(btnModeDual); topBar.addView(btnMainTgConnect); topBar.addView(btnMainBotCmds); topBar.addView(btnMainS1Tg); topBar.addView(btnMainS1AutoTg)
 
-        // Slot 1 TG Bot Row (Get Email & Get Code)
         val s1BotRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, d(8))
@@ -222,7 +227,6 @@ class MainActivity : AppCompatActivity() {
         container.addView(topBar, 0)
         container.addView(s1BotRow, 1)
 
-        // Slot 2 Card (Visible only in 2x Mode)
         fun mkInput(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
             this.hint = hint; inputType = type; textSize = 12f
             setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7280"))
@@ -236,12 +240,12 @@ class MainActivity : AppCompatActivity() {
         }
         val s2Head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, d(6)) }
         s2Head.addView(TextView(this).apply { text = "SLOT 2 (WebView 2)"; textSize = 12f; setTextColor(Color.parseColor("#38BDF8")); setTypeface(null, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-        btnMainS2Tg = mkBtn("TG 2", 0.7f, R.drawable.btn_dark, "#38BDF8").apply {
+        btnMainS2Tg = mkBtn("TG2", 0.7f, R.drawable.btn_dark, "#38BDF8").apply {
             layoutParams = LinearLayout.LayoutParams(d(62), d(30)).apply { marginEnd = d(5) }
             setOnClickListener { TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1; syncFromEngine() }
         }
-        btnMainS2AutoTg = mkBtn("🤖 Auto: OFF", 1f, R.drawable.btn_dark, "#D1D5DB").apply {
-            layoutParams = LinearLayout.LayoutParams(d(92), d(30))
+        btnMainS2AutoTg = mkBtn("🤖 Off", 1f, R.drawable.btn_dark, "#D1D5DB").apply {
+            layoutParams = LinearLayout.LayoutParams(d(84), d(30))
             setOnClickListener { TgManager.setAutoForSlot(1, !TgManager.isAutoEnabledForSlot(1)); syncFromEngine() }
         }
         s2Head.addView(btnMainS2Tg); s2Head.addView(btnMainS2AutoTg)
@@ -420,21 +424,21 @@ class MainActivity : AppCompatActivity() {
         val clr = when { ToolEngine.statusText.contains("COMPLETED") -> "#34D399"; ToolEngine.statusText.contains("RUNNING") || ToolEngine.statusText.contains("2FA") -> "#38BDF8"; ToolEngine.statusText.contains("WAIT") -> "#FBBF24"; ToolEngine.statusText.contains("ERROR") || ToolEngine.statusText.contains("BAD") -> "#F87171"; else -> "#9CA3AF" }
         tvStatusBadge.setTextColor(Color.parseColor(clr)); tvDoneCount.text = "Done: ${ToolEngine.completedCount}"
 
-        btnModeDual?.text = if (ToolEngine.dualMode) "Mode: 2x" else "Mode: 1x"
+        btnModeDual?.text = if (ToolEngine.dualMode) "2x" else "1x"
         btnModeDual?.setBackgroundResource(if (ToolEngine.dualMode) R.drawable.btn_primary else R.drawable.btn_dark)
         slot2Panel?.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
         mainWebHost2.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
 
         val tg1 = TgManager.slot1TgIndex
-        btnMainS1Tg?.text = if (TgManager.isReady(tg1)) "✓TG$tg1" else "TG $tg1"
+        btnMainS1Tg?.text = if (TgManager.isReady(tg1)) "✓TG$tg1" else "TG$tg1"
         val a1 = TgManager.isAutoEnabledForSlot(0)
-        btnMainS1AutoTg?.text = if (a1) "🤖 Auto: ON" else "🤖 Auto: OFF"
+        btnMainS1AutoTg?.text = if (a1) "🤖 On" else "🤖 Off"
         btnMainS1AutoTg?.setBackgroundResource(if (a1) R.drawable.btn_green else R.drawable.btn_dark)
 
         val tg2 = TgManager.slot2TgIndex
-        btnMainS2Tg?.text = if (TgManager.isReady(tg2)) "✓TG$tg2" else "TG $tg2"
+        btnMainS2Tg?.text = if (TgManager.isReady(tg2)) "✓TG$tg2" else "TG$tg2"
         val a2 = TgManager.isAutoEnabledForSlot(1)
-        btnMainS2AutoTg?.text = if (a2) "🤖 Auto: ON" else "🤖 Auto: OFF"
+        btnMainS2AutoTg?.text = if (a2) "🤖 On" else "🤖 Off"
         btnMainS2AutoTg?.setBackgroundResource(if (a2) R.drawable.btn_green else R.drawable.btn_dark)
 
         if (ToolEngine.slot0.savedEmail.isNotEmpty() && ToolEngine.slot0.savedEmail != lastSyncedEmail1) {
