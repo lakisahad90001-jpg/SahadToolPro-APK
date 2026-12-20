@@ -1,11 +1,14 @@
 package com.sahad.toolpro
 
 import android.Manifest
+import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
@@ -56,18 +59,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCopyCookies: Button
     private lateinit var btnSaveFile: Button
 
-    private var btnModeDual: Button? = null
-    private var btnMainTgConnect: Button? = null
-    private var btnMainBotCmds: Button? = null
-    private var btnMainS1Tg: Button? = null
-    private var btnMainS1AutoTg: Button? = null
+    private var btnSettingsTop: Button? = null
+    private var s1CustomBox: LinearLayout? = null
+    private var s2CustomBox: LinearLayout? = null
     private var slot2Panel: LinearLayout? = null
     private var etEmail2: EditText? = null
     private var etUsername2: EditText? = null
     private var etPassword2: EditText? = null
     private var etCode2: EditText? = null
-    private var btnMainS2Tg: Button? = null
-    private var btnMainS2AutoTg: Button? = null
+    private var statusPulseAnim: ObjectAnimator? = null
 
     private var isWebViewTabActive = false
     private var passVisible = false
@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity() {
     private val totpHandler = Handler(Looper.getMainLooper())
     private val totpTicker = object : Runnable { override fun run() { updateLiveTotpBadge(); totpHandler.postDelayed(this, 1000) } }
     private val engineListener: () -> Unit = { syncFromEngine() }
+    private val flowListener: () -> Unit = { runOnUiThread { renderCustomButtons() } }
 
     private val fileChooserLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val cb = ToolEngine.pendingFileCallback
@@ -87,18 +88,35 @@ class MainActivity : AppCompatActivity() {
         cb.onReceiveValue(uris)
     }
 
+    private fun boxBg(fill: String, stroke: String, r: Float = 9f): GradientDrawable {
+        val dp = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fill))
+            setStroke((1 * dp).toInt(), Color.parseColor(stroke))
+            cornerRadius = r * dp
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
         TgManager.init(this)
-        bindViews(); buildWebTabUi(); injectDualAndTgUi(); applyHeaderGradient(); setupListeners()
+        BotFlowStore.init(this)
+        bindViews(); buildWebTabUi(); injectHackerHeaderAndCleanButtons(); applyHeaderGradient(); setupListeners()
         ToolEngine.onLaunchFileChooser = { i -> try { fileChooserLauncher.launch(i) } catch (_: Exception) { ToolEngine.pendingFileCallback?.onReceiveValue(null); ToolEngine.pendingFileCallback = null } }
         ToolEngine.ensureWebView(this)
         if (!FloatingToolService.isServiceRunning) attachMainWebViews()
         showToolTab(); ToolEngine.addListener(engineListener)
         TgManager.tg1.addListener(engineListener); TgManager.tg2.addListener(engineListener)
+        BotFlowStore.addListener(flowListener)
+        renderCustomButtons()
         syncFromEngine(); requestCameraPermissionOnStart()
+        HackerFx.applyPressAnimToButtons(window.decorView)
+        findVerticalToolContainer()?.let { vc ->
+            val children = (0 until vc.childCount).map { vc.getChildAt(it) }.toTypedArray()
+            if (children.isNotEmpty()) HackerFx.entranceCascade(*children, startDelayMs = 35L)
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (isWebViewTabActive) showToolTab() else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
@@ -107,7 +125,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
-        super.onResume(); updateFloatingBtn(); syncFromEngine(); totpHandler.post(totpTicker)
+        super.onResume(); updateFloatingBtn(); renderCustomButtons(); syncFromEngine(); totpHandler.post(totpTicker)
         if (isWebViewTabActive || !FloatingToolService.isServiceRunning) attachMainWebViews()
     }
 
@@ -152,61 +170,49 @@ class MainActivity : AppCompatActivity() {
         return best
     }
 
-    private fun injectDualAndTgUi() {
-        val container = findVerticalToolContainer() ?: return
+    private fun injectHackerHeaderAndCleanButtons() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         fun mkBtn(lbl: String, w: Float, bg: Int, clr: String): Button = Button(this).apply {
-            text = lbl; isAllCaps = false; textSize = 10.5f; setTextColor(Color.parseColor(clr))
+            text = lbl; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor(clr))
             setBackgroundResource(bg); setPadding(0, 0, 0, 0); isSingleLine = true
-            layoutParams = LinearLayout.LayoutParams(0, d(34), w).apply { marginEnd = d(4) }
+            layoutParams = LinearLayout.LayoutParams(0, d(36), w).apply { marginEnd = d(5) }
         }
 
-        val topBar = LinearLayout(this).apply {
+        // হ্যাকার মাস্ক আইকন হেডারের পাশে যুক্ত করা
+        val hParent = tvHeader.parent as? ViewGroup
+        if (hParent is LinearLayout) {
+            val ivMask = ImageView(this).apply {
+                setImageResource(R.drawable.ic_hacker_mask)
+            }
+            val idx = hParent.indexOfChild(tvHeader).coerceAtLeast(0)
+            hParent.addView(ivMask, idx, LinearLayout.LayoutParams(d(26), d(26)).apply { marginEnd = d(6) })
+            HackerFx.pulseGlow(ivMask, 0.78f, 1.09f, 1500L)
+        }
+
+        // ওপরে Settings আইকন (⚙️) যুক্ত করা — এর ভেতরে TG, Mode, Cmds, Auto থাকবে
+        val btnSet = Button(this).apply {
+            text = "⚙️"; isAllCaps = false; textSize = 14f; setTextColor(Color.parseColor("#00FF9C"))
+            background = boxBg("#0B1324", "#00FF9C", 8f); setPadding(0, 0, 0, 0)
+            setOnClickListener { openSettingsDialog() }
+        }
+        btnSettingsTop = btnSet
+        val flParent = btnToggleFloating.parent as? ViewGroup
+        if (flParent is LinearLayout) {
+            val idx = flParent.indexOfChild(btnToggleFloating).coerceAtLeast(0)
+            flParent.addView(btnSet, idx, LinearLayout.LayoutParams(d(36), d(34)).apply { marginEnd = d(6) })
+        }
+
+        // ট্যাবের নিচে শুধুই কাজের বাটন থাকবে (Get Email, Get Code + Custom Buttons)
+        val container = findVerticalToolContainer() ?: return
+        val s1BotRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, d(6))
         }
-        btnModeDual = mkBtn("1x", 0.65f, R.drawable.btn_dark, "#FDE68A").apply {
-            setOnClickListener {
-                ToolEngine.dualMode = !ToolEngine.dualMode
-                if (ToolEngine.dualMode) {
-                    ToolEngine.slot1.ensureWebView(this@MainActivity)
-                    if (!FloatingToolService.isServiceRunning) ToolEngine.slot1.attachWebViewTo(this@MainActivity, mainWebHost2)
-                }
-                if (FloatingToolService.isServiceRunning) FloatingToolService.rehostWebView()
-                syncFromEngine()
-            }
+        if (flParent !is LinearLayout) {
+            s1BotRow.addView(btnSet.apply { layoutParams = LinearLayout.LayoutParams(d(38), d(36)).apply { marginEnd = d(5) } })
         }
-        btnMainTgConnect = mkBtn("✈️ TG", 0.85f, R.drawable.btn_primary, "#FFFFFF").apply {
-            setOnClickListener { startActivity(Intent(this@MainActivity, TelegramConnectActivity::class.java)) }
-        }
-        btnMainBotCmds = mkBtn("⚙️ Cmds", 0.95f, R.drawable.btn_dark, "#A7F3D0").apply {
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, BotFlowActivity::class.java).apply {
-                    putExtra("tg_index", TgManager.slot1TgIndex)
-                })
-            }
-        }
-        btnMainS1Tg = mkBtn("TG1", 0.65f, R.drawable.btn_dark, "#38BDF8").apply {
-            setOnClickListener {
-                TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1
-                syncFromEngine()
-            }
-        }
-        btnMainS1AutoTg = mkBtn("🤖 Off", 0.9f, R.drawable.btn_dark, "#D1D5DB").apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
-            setOnClickListener {
-                TgManager.setAutoForSlot(0, !TgManager.isAutoEnabledForSlot(0))
-                syncFromEngine()
-            }
-        }
-        topBar.addView(btnModeDual); topBar.addView(btnMainTgConnect); topBar.addView(btnMainBotCmds); topBar.addView(btnMainS1Tg); topBar.addView(btnMainS1AutoTg)
-
-        val s1BotRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, d(8))
-        }
-        val bS1Email = mkBtn("📧 Get Email (S1)", 1f, R.drawable.btn_green, "#FFFFFF").apply {
+        val bS1Email = mkBtn("📧 Get Email", 1.1f, R.drawable.btn_green, "#FFFFFF").apply {
             setOnClickListener {
                 TgManager.runGetEmail(0) { creds ->
                     ToolEngine.slot0.savedEmail = creds.email
@@ -216,17 +222,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val bS1Code = mkBtn("🔢 Get Code (S1)", 1f, R.drawable.btn_primary, "#FFFFFF").apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        val bS1Code = mkBtn("🔢 Get Code", 1.1f, R.drawable.btn_primary, "#FFFFFF").apply {
             setOnClickListener {
                 TgManager.runGetCode(0) { code -> etVerifCode.setText(code) }
             }
         }
-        s1BotRow.addView(bS1Email); s1BotRow.addView(bS1Code)
+        val bAddQuick = Button(this).apply {
+            text = "➕"; isAllCaps = false; textSize = 13f; setTextColor(Color.parseColor("#00FF9C"))
+            background = boxBg("#0B1324", "#334155", 8f); setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(d(38), d(36))
+            setOnClickListener { openQuickAddButtonDialog() }
+        }
+        s1BotRow.addView(bS1Email); s1BotRow.addView(bS1Code); s1BotRow.addView(bAddQuick)
 
-        container.addView(topBar, 0)
-        container.addView(s1BotRow, 1)
+        val custom1 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, d(6)) }
+        s1CustomBox = custom1
 
+        container.addView(s1BotRow, 0)
+        container.addView(custom1, 1)
+
+        // Slot 2 Card (2x Mode অন করলে দেখাবে)
         fun mkInput(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
             this.hint = hint; inputType = type; textSize = 12f
             setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7280"))
@@ -234,22 +249,15 @@ class MainActivity : AppCompatActivity() {
         }
         val s2 = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0F172A"))
+            background = boxBg("#0B1221", "#38BDF8", 12f)
             setPadding(d(10), d(10), d(10), d(10))
             visibility = View.GONE
         }
-        val s2Head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, d(6)) }
-        s2Head.addView(TextView(this).apply { text = "SLOT 2 (WebView 2)"; textSize = 12f; setTextColor(Color.parseColor("#38BDF8")); setTypeface(null, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-        btnMainS2Tg = mkBtn("TG2", 0.7f, R.drawable.btn_dark, "#38BDF8").apply {
-            layoutParams = LinearLayout.LayoutParams(d(62), d(30)).apply { marginEnd = d(5) }
-            setOnClickListener { TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1; syncFromEngine() }
-        }
-        btnMainS2AutoTg = mkBtn("🤖 Off", 1f, R.drawable.btn_dark, "#D1D5DB").apply {
-            layoutParams = LinearLayout.LayoutParams(d(84), d(30))
-            setOnClickListener { TgManager.setAutoForSlot(1, !TgManager.isAutoEnabledForSlot(1)); syncFromEngine() }
-        }
-        s2Head.addView(btnMainS2Tg); s2Head.addView(btnMainS2AutoTg)
-        s2.addView(s2Head)
+        s2.addView(TextView(this).apply {
+            text = "⚡ SLOT 2 (WebView 2)"
+            textSize = 12f; setTextColor(Color.parseColor("#38BDF8")); setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, d(6))
+        })
 
         etEmail2 = mkInput("Slot 2 Email", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         etUsername2 = mkInput("Slot 2 Username / Login")
@@ -259,7 +267,7 @@ class MainActivity : AppCompatActivity() {
         s2.addView(etPassword2, LinearLayout.LayoutParams(-1, d(38)).apply { bottomMargin = d(6) })
 
         val s2BotRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(5)) }
-        s2BotRow.addView(mkBtn("📧 Get Email", 1f, R.drawable.btn_green, "#FFFFFF").apply {
+        s2BotRow.addView(mkBtn("📧 Get Email (S2)", 1f, R.drawable.btn_green, "#FFFFFF").apply {
             setOnClickListener {
                 TgManager.runGetEmail(1) { creds ->
                     ToolEngine.slot1.savedEmail = creds.email; ToolEngine.slot1.savedUsername = creds.login; ToolEngine.slot1.savedPassword = creds.password
@@ -267,11 +275,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        s2BotRow.addView(mkBtn("🔢 Get Code", 1f, R.drawable.btn_primary, "#FFFFFF").apply {
+        s2BotRow.addView(mkBtn("🔢 Get Code (S2)", 1f, R.drawable.btn_primary, "#FFFFFF").apply {
             (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
             setOnClickListener { TgManager.runGetCode(1) { code -> etCode2?.setText(code) } }
         })
         s2.addView(s2BotRow)
+
+        val custom2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        s2CustomBox = custom2
+        s2.addView(custom2)
 
         val s2ActRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(5)) }
         s2ActRow.addView(mkBtn("🚀 Start S2", 1.5f, R.drawable.btn_primary, "#FFFFFF").apply {
@@ -305,6 +317,205 @@ class MainActivity : AppCompatActivity() {
 
         slot2Panel = s2
         container.addView(s2, 2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(8) })
+    }
+
+    private fun renderCustomButtons() {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val list = BotFlowStore.snapshotCustomButtons()
+
+        fun populate(box: LinearLayout?, slotIdx: Int, otpTarget: EditText) {
+            box ?: return
+            box.removeAllViews()
+            if (list.isEmpty()) {
+                box.visibility = View.GONE
+                return
+            }
+            box.visibility = View.VISIBLE
+            var row: LinearLayout? = null
+            list.forEachIndexed { idx, cb ->
+                if (idx % 2 == 0) {
+                    row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, 0, 0, d(5))
+                    }
+                    box.addView(row)
+                }
+                val b = Button(this).apply {
+                    text = cb.label; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor("#00FF9C"))
+                    background = boxBg("#0B1324", "#10B981", 8f); setPadding(d(6), 0, d(6), 0); isSingleLine = true
+                    layoutParams = LinearLayout.LayoutParams(0, d(34), 1f).apply {
+                        if (idx % 2 == 0) marginEnd = d(5)
+                    }
+                    HackerFx.attachPressAnim(this)
+                    setOnClickListener {
+                        TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) }
+                    }
+                }
+                row?.addView(b)
+            }
+            if (list.size % 2 == 1) {
+                row?.addView(View(this), LinearLayout.LayoutParams(0, d(34), 1f))
+            }
+        }
+
+        populate(s1CustomBox, 0, etVerifCode)
+        populate(s2CustomBox, 1, etCode2 ?: etVerifCode)
+    }
+
+    private fun openQuickAddButtonDialog() {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg("#0B1221", "#00FF9C", 12f)
+            setPadding(d(14), d(14), d(14), d(14))
+        }
+        box.addView(TextView(this).apply {
+            text = "➕ Add Custom Button"
+            textSize = 15f; setTextColor(Color.parseColor("#00FF9C")); setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, d(8))
+        })
+        fun mkIn(h: String) = EditText(this).apply {
+            hint = h; textSize = 12.5f; setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#64748B"))
+            background = boxBg("#050811", "#334155", 8f); setPadding(d(10), d(8), d(10), d(8)); isSingleLine = true
+        }
+        val etName = mkIn("বাটনের নাম (যেমন: 💰 Balance)")
+        val etSteps = mkIn("বটের বাটনগুলো (যেমন: Balance বা Tasks, 0.0350)")
+        val cbCode = CheckBox(this).apply {
+            text = "৬-ডিজিট কোড আনবে ও অটো কপি হবে"
+            textSize = 11.5f; setTextColor(Color.parseColor("#CBD5E1"))
+        }
+        box.addView(etName, LinearLayout.LayoutParams(-1, d(40)).apply { bottomMargin = d(8) })
+        box.addView(etSteps, LinearLayout.LayoutParams(-1, d(40)).apply { bottomMargin = d(6) })
+        box.addView(cbCode, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(10) })
+
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnRow.addView(Button(this).apply {
+            text = "Cancel"; isAllCaps = false; setTextColor(Color.WHITE)
+            background = boxBg("#1E293B", "#334155", 8f)
+            layoutParams = LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        btnRow.addView(Button(this).apply {
+            text = "Add Button"; isAllCaps = false; setTextColor(Color.parseColor("#020617")); setTypeface(null, Typeface.BOLD)
+            background = boxBg("#00FF9C", "#34D399", 8f)
+            layoutParams = LinearLayout.LayoutParams(0, d(38), 1.3f)
+            setOnClickListener {
+                val nm = etName.text.toString().trim()
+                val st = etSteps.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                if (nm.isEmpty() || st.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "নাম এবং বট বাটন লিখুন!", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                BotFlowStore.addCustomButton(nm, st, cbCode.isChecked)
+                dlg.dismiss()
+                Toast.makeText(this@MainActivity, "✅ '$nm' যুক্ত হয়েছে!", Toast.LENGTH_SHORT).show()
+            }
+        })
+        box.addView(btnRow)
+        HackerFx.applyPressAnimToButtons(box)
+        dlg.show()
+        HackerFx.popShow(box)
+    }
+
+    private fun openSettingsDialog() {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = boxBg("#090F1D", "#00FF9C", 14f)
+            setPadding(d(14), d(14), d(14), d(14))
+        }
+
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, d(10)) }
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_hacker_mask) }, LinearLayout.LayoutParams(d(28), d(28)).apply { marginEnd = d(8) })
+        head.addView(TextView(this).apply {
+            text = "SYSTEM CONTROL & TG"; textSize = 14f; setTextColor(Color.parseColor("#00FF9C")); setTypeface(null, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(head)
+
+        val dlg = AlertDialog.Builder(this).setView(box).create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        fun optBtn(lbl: String, fill: String, stroke: String, txtClr: String = "#FFFFFF", onClick: (Button) -> Unit): Button =
+            Button(this).apply {
+                text = lbl; isAllCaps = false; textSize = 12f; setTextColor(Color.parseColor(txtClr))
+                setTypeface(null, Typeface.BOLD); background = boxBg(fill, stroke, 9f)
+                setOnClickListener { onClick(this) }
+            }
+
+        val btnMode = optBtn(if (ToolEngine.dualMode) "⚡ Mode: 2x (Dual WebView)" else "⚡ Mode: 1x (Single WebView)",
+            if (ToolEngine.dualMode) "#1D4ED8" else "#1E293B", "#38BDF8") { b ->
+            ToolEngine.dualMode = !ToolEngine.dualMode
+            TgManager.saveDualMode(ToolEngine.dualMode)
+            if (ToolEngine.dualMode) {
+                ToolEngine.slot1.ensureWebView(this)
+                if (!FloatingToolService.isServiceRunning) ToolEngine.slot1.attachWebViewTo(this, mainWebHost2)
+            }
+            if (FloatingToolService.isServiceRunning) FloatingToolService.rehostWebView()
+            b.text = if (ToolEngine.dualMode) "⚡ Mode: 2x (Dual WebView)" else "⚡ Mode: 1x (Single WebView)"
+            b.background = boxBg(if (ToolEngine.dualMode) "#1D4ED8" else "#1E293B", "#38BDF8", 9f)
+            syncFromEngine()
+        }
+        box.addView(btnMode, LinearLayout.LayoutParams(-1, d(40)).apply { bottomMargin = d(8) })
+
+        val rowTg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(8)) }
+        rowTg.addView(optBtn("✈️ TG Connect", "#2563EB", "#38BDF8") {
+            dlg.dismiss(); startActivity(Intent(this, TelegramConnectActivity::class.java))
+        }, LinearLayout.LayoutParams(0, d(40), 1f).apply { marginEnd = d(6) })
+        rowTg.addView(optBtn("⚙️ Bot Scanner", "#059669", "#10B981") {
+            dlg.dismiss()
+            startActivity(Intent(this, BotFlowActivity::class.java).apply { putExtra("tg_index", TgManager.slot1TgIndex) })
+        }, LinearLayout.LayoutParams(0, d(40), 1f))
+        box.addView(rowTg)
+
+        box.addView(optBtn("➕ Add Custom Button", "#0F172A", "#00FF9C", "#00FF9C") {
+            dlg.dismiss(); openQuickAddButtonDialog()
+        }, LinearLayout.LayoutParams(-1, d(38)).apply { bottomMargin = d(8) })
+
+        // Slot 1 TG + Auto Bot
+        val s1Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(6)) }
+        s1Row.addView(optBtn("S1 TG: ${if (TgManager.isReady(TgManager.slot1TgIndex)) "✓" else ""}TG${TgManager.slot1TgIndex}", "#1E293B", "#38BDF8", "#38BDF8") { b ->
+            TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1
+            b.text = "S1 TG: ${if (TgManager.isReady(TgManager.slot1TgIndex)) "✓" else ""}TG${TgManager.slot1TgIndex}"
+            syncFromEngine()
+        }, LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) })
+        val a1 = TgManager.isAutoEnabledForSlot(0)
+        s1Row.addView(optBtn(if (a1) "🤖 S1 Auto: ON" else "🤖 S1 Auto: OFF", if (a1) "#059669" else "#1E293B", "#10B981") { b ->
+            val nv = !TgManager.isAutoEnabledForSlot(0)
+            TgManager.setAutoForSlot(0, nv)
+            b.text = if (nv) "🤖 S1 Auto: ON" else "🤖 S1 Auto: OFF"
+            b.background = boxBg(if (nv) "#059669" else "#1E293B", "#10B981", 9f)
+            syncFromEngine()
+        }, LinearLayout.LayoutParams(0, d(38), 1.3f))
+        box.addView(s1Row)
+
+        // Slot 2 TG + Auto Bot
+        val s2Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(10)) }
+        s2Row.addView(optBtn("S2 TG: ${if (TgManager.isReady(TgManager.slot2TgIndex)) "✓" else ""}TG${TgManager.slot2TgIndex}", "#1E293B", "#38BDF8", "#38BDF8") { b ->
+            TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1
+            b.text = "S2 TG: ${if (TgManager.isReady(TgManager.slot2TgIndex)) "✓" else ""}TG${TgManager.slot2TgIndex}"
+            syncFromEngine()
+        }, LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) })
+        val a2 = TgManager.isAutoEnabledForSlot(1)
+        s2Row.addView(optBtn(if (a2) "🤖 S2 Auto: ON" else "🤖 S2 Auto: OFF", if (a2) "#059669" else "#1E293B", "#10B981") { b ->
+            val nv = !TgManager.isAutoEnabledForSlot(1)
+            TgManager.setAutoForSlot(1, nv)
+            b.text = if (nv) "🤖 S2 Auto: ON" else "🤖 S2 Auto: OFF"
+            b.background = boxBg(if (nv) "#059669" else "#1E293B", "#10B981", 9f)
+            syncFromEngine()
+        }, LinearLayout.LayoutParams(0, d(38), 1.3f))
+        box.addView(s2Row)
+
+        box.addView(optBtn("Close", "#991B1B", "#DC2626") { dlg.dismiss() }, LinearLayout.LayoutParams(-1, d(36)))
+
+        HackerFx.applyPressAnimToButtons(box)
+        dlg.show()
+        HackerFx.popShow(box)
     }
 
     private fun buildWebTabUi() {
@@ -341,13 +552,14 @@ class MainActivity : AppCompatActivity() {
     private fun applyHeaderGradient() {
         tvHeader.post {
             val w = tvHeader.paint.measureText(tvHeader.text.toString())
-            tvHeader.paint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#34D399"), Color.parseColor("#FBBF24")), null, Shader.TileMode.CLAMP)
+            tvHeader.paint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(Color.parseColor("#00FF9C"), Color.parseColor("#38BDF8"), Color.parseColor("#A855F7")), null, Shader.TileMode.CLAMP)
             tvHeader.invalidate()
         }
     }
 
     private fun showToolTab() {
         isWebViewTabActive = false; toolTabContainer.bringToFront()
+        HackerFx.popShow(toolTabContainer)
         btnTabTool.setBackgroundResource(R.drawable.btn_primary); btnTabTool.setTextColor(Color.WHITE)
         btnTabWebView.setBackgroundResource(R.drawable.btn_dark); btnTabWebView.setTextColor(Color.parseColor("#D1D5DB"))
         btnTabSignUp.setBackgroundResource(R.drawable.btn_dark); btnTabSignUp.setTextColor(Color.parseColor("#D1D5DB"))
@@ -356,6 +568,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showWebViewTab() {
         isWebViewTabActive = true; attachMainWebViews(); webViewTabContainer.bringToFront()
+        HackerFx.popShow(webViewTabContainer)
         btnTabWebView.setBackgroundResource(R.drawable.btn_primary); btnTabWebView.setTextColor(Color.WHITE)
         btnTabTool.setBackgroundResource(R.drawable.btn_dark); btnTabTool.setTextColor(Color.parseColor("#D1D5DB"))
         btnTabSignUp.setBackgroundResource(R.drawable.btn_dark); btnTabSignUp.setTextColor(Color.parseColor("#D1D5DB"))
@@ -363,6 +576,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSignUpTab() {
         isWebViewTabActive = true; attachMainWebViews(); webViewTabContainer.bringToFront()
+        HackerFx.popShow(webViewTabContainer)
         ToolEngine.openXSignUp(this, false)
         if (ToolEngine.dualMode) ToolEngine.slot1.openXSignUp(this, false)
         btnTabSignUp.setBackgroundResource(R.drawable.btn_primary); btnTabSignUp.setTextColor(Color.WHITE)
@@ -421,25 +635,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncFromEngine() {
         tvStatusBadge.text = ToolEngine.statusText
-        val clr = when { ToolEngine.statusText.contains("COMPLETED") -> "#34D399"; ToolEngine.statusText.contains("RUNNING") || ToolEngine.statusText.contains("2FA") -> "#38BDF8"; ToolEngine.statusText.contains("WAIT") -> "#FBBF24"; ToolEngine.statusText.contains("ERROR") || ToolEngine.statusText.contains("BAD") -> "#F87171"; else -> "#9CA3AF" }
+        val clr = when { ToolEngine.statusText.contains("COMPLETED") -> "#00FF9C"; ToolEngine.statusText.contains("RUNNING") || ToolEngine.statusText.contains("2FA") -> "#38BDF8"; ToolEngine.statusText.contains("WAIT") -> "#FBBF24"; ToolEngine.statusText.contains("ERROR") || ToolEngine.statusText.contains("BAD") -> "#F87171"; else -> "#9CA3AF" }
         tvStatusBadge.setTextColor(Color.parseColor(clr)); tvDoneCount.text = "Done: ${ToolEngine.completedCount}"
 
-        btnModeDual?.text = if (ToolEngine.dualMode) "2x" else "1x"
-        btnModeDual?.setBackgroundResource(if (ToolEngine.dualMode) R.drawable.btn_primary else R.drawable.btn_dark)
-        slot2Panel?.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
+        if (ToolEngine.isRunning) {
+            if (statusPulseAnim == null) statusPulseAnim = HackerFx.pulseGlow(tvStatusBadge, 0.65f, 1.04f, 900L)
+        } else {
+            statusPulseAnim?.cancel(); statusPulseAnim = null
+            tvStatusBadge.alpha = 1f; tvStatusBadge.scaleX = 1f; tvStatusBadge.scaleY = 1f
+        }
+
+        val wasDualVisible = slot2Panel?.visibility == View.VISIBLE
+        if (ToolEngine.dualMode && !wasDualVisible) {
+            slot2Panel?.visibility = View.VISIBLE
+            slot2Panel?.let { HackerFx.popShow(it) }
+        } else if (!ToolEngine.dualMode) {
+            slot2Panel?.visibility = View.GONE
+        }
         mainWebHost2.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
-
-        val tg1 = TgManager.slot1TgIndex
-        btnMainS1Tg?.text = if (TgManager.isReady(tg1)) "✓TG$tg1" else "TG$tg1"
-        val a1 = TgManager.isAutoEnabledForSlot(0)
-        btnMainS1AutoTg?.text = if (a1) "🤖 On" else "🤖 Off"
-        btnMainS1AutoTg?.setBackgroundResource(if (a1) R.drawable.btn_green else R.drawable.btn_dark)
-
-        val tg2 = TgManager.slot2TgIndex
-        btnMainS2Tg?.text = if (TgManager.isReady(tg2)) "✓TG$tg2" else "TG$tg2"
-        val a2 = TgManager.isAutoEnabledForSlot(1)
-        btnMainS2AutoTg?.text = if (a2) "🤖 On" else "🤖 Off"
-        btnMainS2AutoTg?.setBackgroundResource(if (a2) R.drawable.btn_green else R.drawable.btn_dark)
 
         if (ToolEngine.slot0.savedEmail.isNotEmpty() && ToolEngine.slot0.savedEmail != lastSyncedEmail1) {
             lastSyncedEmail1 = ToolEngine.slot0.savedEmail
@@ -467,8 +680,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        statusPulseAnim?.cancel()
         ToolEngine.onLaunchFileChooser = null
         ToolEngine.removeListener(engineListener); TgManager.tg1.removeListener(engineListener); TgManager.tg2.removeListener(engineListener)
+        BotFlowStore.removeListener(flowListener)
         super.onDestroy()
     }
 }

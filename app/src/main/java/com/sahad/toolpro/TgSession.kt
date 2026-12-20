@@ -54,6 +54,7 @@ class TgSession(val index: Int) {
     private val clickedButtonKeys = Collections.synchronizedSet(HashSet<String>())
     private var lastSent2faKey: String = ""
     private var lastSentCookies: String = ""
+    private var seqAfter2faKey: Long = 0L
     private var msgSeq: Long = 0L
     private val msgUpdatedSeq = ConcurrentHashMap<Long, Long>()
 
@@ -389,41 +390,10 @@ class TgSession(val index: Int) {
         val a = actual.trim()
         val k = keyword.trim()
         if (a.equals(k, ignoreCase = true) || a.contains(k, ignoreCase = true)) return true
-        // যদি ইউজার ইমোজি-সহ সেভ করে থাকেন, ইমোজি বাদে শুধু মূল শব্দও ম্যাচ করানো
         val kNoEmoji = k.replace(Regex("[^\\p{L}\\p{N}\\s().$]+"), "").trim()
         return kNoEmoji.length >= 3 && a.contains(kNoEmoji, ignoreCase = true)
     }
 
-    private suspend fun waitAndClickInlineButton(
-        chatId: Long,
-        minSeq: Long,
-        timeoutMs: Long = 18_000,
-        matcher: (String) -> Boolean
-    ): Pair<TdApi.Message, String>? {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var polls = 0
-        while (System.currentTimeMillis() < deadline) {
-            val msgs = latestBotMessages(chatId)
-            for (m in msgs) {
-                val seq = msgUpdatedSeq[m.id] ?: 0L
-                if (seq < minSeq) continue
-                val btn = listInlineButtons(m).firstOrNull { matcher(it.text.trim()) }
-                if (btn != null) {
-                    val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-                    if (!clickedButtonKeys.contains(key) && clickInlineButtonOnce(m, btn)) {
-                        return m to btn.text.trim()
-                    }
-                }
-            }
-            polls++
-            if (polls % 3 == 0) refreshChatHistory(chatId, 10)
-            delay(450)
-        }
-        return null
-    }
-
-    // Inline + Reply Keyboard দুটোতেই একসাথে অপেক্ষা করে ক্লিক/প্রেস করা
-    // রিটার্ন: Pair(কোন বাটন টেক্সট ক্লিক হয়েছে, ক্লিক করার ঠিক আগের msgSeq)
     private suspend fun waitAndTriggerAnyButton(
         chatId: Long,
         keyword: String,
@@ -439,7 +409,6 @@ class TgSession(val index: Int) {
         while (System.currentTimeMillis() < deadline) {
             val msgs = latestBotMessages(chatId)
 
-            // ১) নতুন বা এডিটেড Inline বাটন চেক
             for (m in msgs) {
                 val seq = msgUpdatedSeq[m.id] ?: 0L
                 if (seq < minSeq) continue
@@ -456,7 +425,6 @@ class TgSession(val index: Int) {
                 }
             }
 
-            // ২) নতুন আসা Reply Keyboard বাটন চেক (যেমন 📋 Tasks, 🍪 ($0.0350), 🐦 Create Twitter...)
             for (m in msgs) {
                 val seq = msgUpdatedSeq[m.id] ?: 0L
                 if (seq < minSeq) continue
@@ -469,7 +437,6 @@ class TgSession(val index: Int) {
                 }
             }
 
-            // প্রথম ধাপের জন্য অ্যাক্টিভ বটম কিবোর্ড চেক
             if (allowActiveKeyboard) {
                 val activeKb = msgs.firstOrNull { listReplyButtons(it).isNotEmpty() }
                 val rBtn = activeKb?.let { listReplyButtons(it).firstOrNull { b -> matchBtnText(b, keyword) } }
@@ -544,9 +511,7 @@ class TgSession(val index: Int) {
         var seqBeforeLastClick = msgSeq + 1
 
         for ((idx, stepKw) in steps.withIndex()) {
-            if (idx > 0 && lastClickedText.contains(stepKw, ignoreCase = true)) {
-                continue
-            }
+            if (idx > 0 && lastClickedText.contains(stepKw, ignoreCase = true)) continue
             val res = waitAndTriggerAnyButton(
                 chatId = chatId,
                 keyword = stepKw,
@@ -648,6 +613,27 @@ class TgSession(val index: Int) {
         error("6-digit code timeout")
     }
 
+    suspend fun runCustomFlow(steps: List<String>, readsCode: Boolean, onLog: (String) -> Unit): String? = withContext(Dispatchers.IO) {
+        if (readsCode) {
+            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, onLog)
+        }
+        val chatId = ensureBotChat()
+        var currentMinSeq = 0L
+        for ((idx, kw) in steps.withIndex()) {
+            val res = waitAndTriggerAnyButton(
+                chatId = chatId,
+                keyword = kw,
+                minSeq = if (idx == 0) 0L else currentMinSeq,
+                timeoutMs = 20_000,
+                allowActiveKeyboard = (idx == 0),
+                onLog = onLog
+            )
+            currentMinSeq = res.second
+            delay(300)
+        }
+        null
+    }
+
     suspend fun runGetCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
         executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, onLog)
     }
@@ -661,6 +647,7 @@ class TgSession(val index: Int) {
         if (clean.isEmpty() || clean == lastSent2faKey) return@withContext
         val chatId = ensureBotChat()
         lastSent2faKey = clean
+        seqAfter2faKey = msgSeq + 1
         sendBotText(chatId, clean)
         onLog("🤖 [TG$index] Sent 2FA Key to bot")
     }
@@ -672,16 +659,18 @@ class TgSession(val index: Int) {
         val promptKw = BotFlowStore.cookiePromptKeyword.lowercase()
         val regKw = BotFlowStore.registeredStep
 
-        val deadline = System.currentTimeMillis() + 25_000
+        val deadline = System.currentTimeMillis() + 28_000
         var promptSeen = false
         while (System.currentTimeMillis() < deadline) {
-            refreshChatHistory(chatId, 6)
-            val found = latestBotMessages(chatId).take(5).any { m ->
+            refreshChatHistory(chatId, 8)
+            val found = latestBotMessages(chatId).take(6).any { m ->
+                val seq = msgUpdatedSeq[m.id] ?: 0L
+                if (seq < seqAfter2faKey) return@any false
                 val t = extractText(m).lowercase()
-                t.contains(promptKw) || t.contains("🍪") || t.contains("cookie")
+                t.contains(promptKw) || t.contains("🍪") || t.contains("send") && t.contains("cookie")
             }
             if (found) { promptSeen = true; break }
-            delay(600)
+            delay(550)
         }
         if (!promptSeen) onLog("⚠️ [TG$index] Cookie prompt wait timeout, sending anyway...")
 
@@ -690,15 +679,21 @@ class TgSession(val index: Int) {
         sendBotText(chatId, clean)
         onLog("🍪 [TG$index] Sent X Cookies to bot")
 
-        val reg = waitAndClickInlineButton(chatId, seqBefore, 25_000) { t ->
-            matchBtnText(t, regKw)
-        }
-        if (reg != null) onLog("✅ [TG$index] Clicked '${reg.second}'!")
-        else onLog("⚠️ [TG$index] '$regKw' button not seen")
+        // ✅ Account registered বাটনটি Inline বা Reply Keyboard যেকোনোটাতেই ১ বার ক্লিক করা
+        val reg = waitAndTriggerAnyButton(
+            chatId = chatId,
+            keyword = regKw,
+            minSeq = seqBefore,
+            timeoutMs = 30_000,
+            allowActiveKeyboard = true,
+            onLog = onLog
+        )
+        onLog("✅ [TG$index] Confirmed '${reg.first}'!")
     }
 
     fun resetTaskGuards() {
         lastSent2faKey = ""
         lastSentCookies = ""
+        seqAfter2faKey = 0L
     }
 }

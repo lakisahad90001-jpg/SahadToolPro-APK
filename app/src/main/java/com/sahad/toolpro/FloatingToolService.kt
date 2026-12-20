@@ -1,10 +1,12 @@
 package com.sahad.toolpro
 
+import android.animation.ObjectAnimator
 import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.view.*
 import android.widget.*
@@ -34,6 +36,7 @@ class FloatingToolService : Service() {
     private lateinit var overlayView: View
     private lateinit var params: WindowManager.LayoutParams
     private lateinit var ballLayout: FrameLayout
+    private lateinit var ivFloatingBall: ImageView
     private lateinit var bgWebHost: FrameLayout
     private lateinit var bgWebHost2: FrameLayout
     private lateinit var panelLayout: LinearLayout
@@ -53,7 +56,6 @@ class FloatingToolService : Service() {
     private lateinit var wLogScrollView: NoJumpScrollView
     private lateinit var wTvLog: TextView
 
-    // Slot 1 + TG controls
     private lateinit var wBtnTgConnect: Button
     private lateinit var wBtnTgSwitch: Button
     private lateinit var wBtnAutoTg: Button
@@ -70,7 +72,6 @@ class FloatingToolService : Service() {
     private lateinit var wBtnCopyKey: Button
     private lateinit var wBtnCopyCookies: Button
 
-    // Slot 2 controls
     private lateinit var wSlot2Card: LinearLayout
     private lateinit var wBtnS2Tg: Button
     private lateinit var wBtnS2AutoTg: Button
@@ -87,11 +88,16 @@ class FloatingToolService : Service() {
     private lateinit var wBtnCopyKey2: Button
     private lateinit var wBtnCopyCookies2: Button
 
+    private var wCustomBox1: LinearLayout? = null
+    private var wCustomBox2: LinearLayout? = null
+    private var ballPulseAnim: ObjectAnimator? = null
+
     private var isPanelOpen = false
     private var isMonitorTab = false
-    private var activeWebSlot = -1 // -1 = log, 0 = W1, 1 = W2
+    private var activeWebSlot = -1
     private var lastLogLen = -1
     private val engineListener: () -> Unit = { syncFromEngine() }
+    private val flowListener: () -> Unit = { Handler(Looper.getMainLooper()).post { renderCustomButtons() } }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,6 +107,7 @@ class FloatingToolService : Service() {
         isServiceRunning = true
         instance = this
         TgManager.init(this)
+        BotFlowStore.init(this)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SahadTool::BgLock").apply {
             try { acquire(30 * 60 * 1000L) } catch (_: Exception) {}
@@ -115,12 +122,17 @@ class FloatingToolService : Service() {
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 260 }
 
         bindViews(); setupDrag(); setupActions()
+        ivFloatingBall.setImageResource(R.drawable.ic_hacker_mask)
+        ballPulseAnim = HackerFx.pulseGlow(ivFloatingBall, 0.85f, 1.06f, 1800L)
+        HackerFx.applyPressAnimToButtons(panelLayout)
         wm.addView(overlayView, params)
         ToolEngine.slot0.attachWebViewTo(this, bgWebHost)
         if (ToolEngine.dualMode) ToolEngine.slot1.attachWebViewTo(this, bgWebHost2)
         ToolEngine.addListener(engineListener)
         TgManager.tg1.addListener(engineListener)
         TgManager.tg2.addListener(engineListener)
+        BotFlowStore.addListener(flowListener)
+        renderCustomButtons()
         syncFromEngine()
     }
 
@@ -147,8 +159,9 @@ class FloatingToolService : Service() {
     }
 
     private fun bindViews() {
-        ballLayout = overlayView.findViewById(R.id.ballLayout); bgWebHost = overlayView.findViewById(R.id.bgWebHost)
-        bgWebHost2 = overlayView.findViewById(R.id.bgWebHost2)
+        ballLayout = overlayView.findViewById(R.id.ballLayout)
+        ivFloatingBall = overlayView.findViewById(R.id.ivFloatingBall)
+        bgWebHost = overlayView.findViewById(R.id.bgWebHost); bgWebHost2 = overlayView.findViewById(R.id.bgWebHost2)
         panelLayout = overlayView.findViewById(R.id.panelLayout); widgetHeader = overlayView.findViewById(R.id.widgetHeader)
         tvWidgetStatus = overlayView.findViewById(R.id.tvWidgetStatus); btnWMode = overlayView.findViewById(R.id.btnWMode)
         btnMin = overlayView.findViewById(R.id.btnMinimizeWidget); btnClose = overlayView.findViewById(R.id.btnCloseWidget)
@@ -175,6 +188,62 @@ class FloatingToolService : Service() {
         wBtnStop2 = overlayView.findViewById(R.id.wBtnStop2); wBtnReset2 = overlayView.findViewById(R.id.wBtnReset2)
         wEtCode2 = overlayView.findViewById(R.id.wEtCode2); wBtnPasteSubmit2 = overlayView.findViewById(R.id.wBtnPasteSubmit2)
         wBtnCopyKey2 = overlayView.findViewById(R.id.wBtnCopyKey2); wBtnCopyCookies2 = overlayView.findViewById(R.id.wBtnCopyCookies2)
+
+        val inner = wControlContainer.getChildAt(0) as? LinearLayout
+        if (inner != null) {
+            val s2Idx = inner.indexOfChild(wSlot2Card).coerceAtLeast(0)
+            wCustomBox1 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            inner.addView(wCustomBox1, s2Idx)
+        }
+        wCustomBox2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        wSlot2Card.addView(wCustomBox2)
+    }
+
+    private fun renderCustomButtons() {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val list = BotFlowStore.snapshotCustomButtons()
+
+        fun populate(box: LinearLayout?, slotIdx: Int, otpTarget: EditText) {
+            box ?: return
+            box.removeAllViews()
+            if (list.isEmpty()) {
+                box.visibility = View.GONE
+                return
+            }
+            box.visibility = View.VISIBLE
+            var row: LinearLayout? = null
+            list.forEachIndexed { idx, cb ->
+                if (idx % 2 == 0) {
+                    row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, d(3), 0, d(3))
+                    }
+                    box.addView(row)
+                }
+                val b = Button(this).apply {
+                    text = cb.label; isAllCaps = false; textSize = 10f; setTextColor(Color.parseColor("#00FF9C"))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#0B1324"))
+                        setStroke((1 * dp).toInt(), Color.parseColor("#10B981"))
+                        cornerRadius = 7f * dp
+                    }
+                    setPadding(d(4), 0, d(4), 0); isSingleLine = true
+                    layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply {
+                        if (idx % 2 == 0) marginEnd = d(4)
+                    }
+                    HackerFx.attachPressAnim(this)
+                    setOnClickListener {
+                        TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) }
+                    }
+                }
+                row?.addView(b)
+            }
+            if (list.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, d(30), 1f))
+        }
+
+        populate(wCustomBox1, 0, wEtCode)
+        populate(wCustomBox2, 1, wEtCode2)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -204,6 +273,7 @@ class FloatingToolService : Service() {
 
     private fun openPanel() {
         isPanelOpen = true; ballLayout.visibility = View.GONE; panelLayout.visibility = View.VISIBLE
+        HackerFx.popShow(panelLayout)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         wm.updateViewLayout(overlayView, params)
         showControlMainTab()
@@ -213,11 +283,13 @@ class FloatingToolService : Service() {
         if (wEtEmail2.text.isNullOrEmpty() && ToolEngine.slot1.savedEmail.isNotEmpty()) wEtEmail2.setText(ToolEngine.slot1.savedEmail)
         if (wEtUsername2.text.isNullOrEmpty() && ToolEngine.slot1.savedUsername.isNotEmpty()) wEtUsername2.setText(ToolEngine.slot1.savedUsername)
         if (wEtPassword2.text.isNullOrEmpty() && ToolEngine.slot1.savedPassword.isNotEmpty()) wEtPassword2.setText(ToolEngine.slot1.savedPassword)
+        renderCustomButtons()
         syncFromEngine()
     }
 
     private fun minimizeToBall() {
         isPanelOpen = false; panelLayout.visibility = View.GONE; ballLayout.visibility = View.VISIBLE
+        HackerFx.popShow(ballLayout)
         params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         wm.updateViewLayout(overlayView, params)
         rehostWebView()
@@ -264,6 +336,7 @@ class FloatingToolService : Service() {
         btnClose.setOnClickListener { stopSelf() }
         btnWMode.setOnClickListener {
             ToolEngine.dualMode = !ToolEngine.dualMode
+            TgManager.saveDualMode(ToolEngine.dualMode)
             if (ToolEngine.dualMode) ToolEngine.slot1.ensureWebView(this)
             else if (activeWebSlot == 1) showSubLogTab()
             rehostWebView()
@@ -298,15 +371,12 @@ class FloatingToolService : Service() {
             syncFromEngine()
         }
 
-        // Slot 1 buttons
         wBtnGetEmail.setOnClickListener {
             TgManager.runGetEmail(0) { creds ->
                 ToolEngine.slot0.savedEmail = creds.email
                 ToolEngine.slot0.savedUsername = creds.login
                 ToolEngine.slot0.savedPassword = creds.password
-                wEtEmail.setText(creds.email)
-                wEtUsername.setText(creds.login)
-                wEtPassword.setText(creds.password)
+                wEtEmail.setText(creds.email); wEtUsername.setText(creds.login); wEtPassword.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
         }
@@ -320,15 +390,12 @@ class FloatingToolService : Service() {
         wBtnCopyKey.setOnClickListener { if (ToolEngine.slot0.extractedKey.isNotEmpty()) ToolEngine.copyToClipboard("S1 2FA Key", ToolEngine.slot0.extractedKey) else ToolEngine.toast("No Key yet") }
         wBtnCopyCookies.setOnClickListener { ToolEngine.slot0.extractCookiesNow(); if (ToolEngine.slot0.extractedCookies.isNotEmpty()) ToolEngine.copyToClipboard("S1 Cookies", ToolEngine.slot0.extractedCookies) else ToolEngine.toast("No cookies yet") }
 
-        // Slot 2 buttons
         wBtnGetEmail2.setOnClickListener {
             TgManager.runGetEmail(1) { creds ->
                 ToolEngine.slot1.savedEmail = creds.email
                 ToolEngine.slot1.savedUsername = creds.login
                 ToolEngine.slot1.savedPassword = creds.password
-                wEtEmail2.setText(creds.email)
-                wEtUsername2.setText(creds.login)
-                wEtPassword2.setText(creds.password)
+                wEtEmail2.setText(creds.email); wEtUsername2.setText(creds.login); wEtPassword2.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
         }
@@ -378,12 +445,14 @@ class FloatingToolService : Service() {
     }
 
     override fun onDestroy() {
+        ballPulseAnim?.cancel()
         isServiceRunning = false
         if (instance === this) instance = null
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         ToolEngine.removeListener(engineListener)
         TgManager.tg1.removeListener(engineListener)
         TgManager.tg2.removeListener(engineListener)
+        BotFlowStore.removeListener(flowListener)
         try { wm.removeView(overlayView) } catch (_: Exception) {}
         super.onDestroy()
     }

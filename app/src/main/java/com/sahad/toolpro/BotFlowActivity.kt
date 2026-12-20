@@ -1,5 +1,6 @@
 package com.sahad.toolpro
 
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,11 +22,15 @@ class BotFlowActivity : AppCompatActivity() {
     private lateinit var liveButtonsBox: LinearLayout
     private lateinit var emailStepsBox: LinearLayout
     private lateinit var codeStepsBox: LinearLayout
+    private lateinit var customButtonsBox: LinearLayout
     private lateinit var etAddEmail: EditText
     private lateinit var etAddCode: EditText
     private lateinit var etExtraBtn: EditText
     private lateinit var etRegBtn: EditText
     private lateinit var etCookiePrompt: EditText
+    private lateinit var etCustomName: EditText
+    private lateinit var etCustomSteps: EditText
+    private lateinit var cbCustomReadsCode: CheckBox
 
     private fun bg(fill: String, stroke: String, r: Float = 9f): GradientDrawable {
         val dp = resources.displayMetrics.density
@@ -56,15 +61,14 @@ class BotFlowActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#060A14"))
+            setBackgroundColor(Color.parseColor("#020617"))
             layoutParams = ViewGroup.LayoutParams(-1, -1)
         }
 
-        // Top Bar
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1120"))
+            setBackgroundColor(Color.parseColor("#090F1D"))
             setPadding(d(10), d(8), d(10), d(8))
         }
         val btnBack = Button(this).apply {
@@ -72,17 +76,18 @@ class BotFlowActivity : AppCompatActivity() {
             background = bg("#1E293B", "#334155"); setPadding(d(10), 0, d(10), 0)
             setOnClickListener { finish() }
         }
+        val ivMask = ImageView(this).apply {
+            setImageResource(R.drawable.ic_hacker_mask)
+            setPadding(d(8), 0, 0, 0)
+        }
         val tvTitle = TextView(this).apply {
-            text = "⚙️ Bot Flow Setup"; textSize = 14f; setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD); setPadding(d(10), 0, d(6), 0)
+            text = "Bot Setup"; textSize = 14f; setTextColor(Color.parseColor("#00FF9C"))
+            setTypeface(null, Typeface.BOLD); setPadding(d(6), 0, d(6), 0); isSingleLine = true
         }
         btnTgSwitch = Button(this).apply {
             text = "TG $activeTg"; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor("#38BDF8"))
             background = bg("#1E293B", "#38BDF8"); setPadding(d(8), 0, d(8), 0)
-            setOnClickListener {
-                activeTg = if (activeTg == 1) 2 else 1
-                text = "TG $activeTg"
-            }
+            setOnClickListener { activeTg = if (activeTg == 1) 2 else 1; text = "TG $activeTg" }
         }
         val btnReset = Button(this).apply {
             text = "Reset"; isAllCaps = false; textSize = 11f; setTextColor(Color.WHITE)
@@ -94,43 +99,45 @@ class BotFlowActivity : AppCompatActivity() {
             }
         }
         header.addView(btnBack, LinearLayout.LayoutParams(-2, d(34)))
+        header.addView(ivMask, LinearLayout.LayoutParams(d(32), d(28)))
         header.addView(tvTitle, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(btnTgSwitch, LinearLayout.LayoutParams(-2, d(32)).apply { marginEnd = d(6) })
         header.addView(btnReset, LinearLayout.LayoutParams(-2, d(32)))
         root.addView(header)
+        HackerFx.pulseGlow(ivMask, 0.78f, 1.08f, 1500L)
 
         val scroll = ScrollView(this)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(d(12), d(10), d(12), d(20))
+            setPadding(d(12), d(10), d(12), d(24))
         }
 
         fun secTitle(t: String, clr: String = "#38BDF8") = TextView(this).apply {
             text = t; textSize = 13f; setTextColor(Color.parseColor(clr))
-            setTypeface(null, Typeface.BOLD); setPadding(0, d(8), 0, d(6))
+            setTypeface(null, Typeface.BOLD); setPadding(0, d(4), 0, d(6))
         }
 
         fun mkInput(hint: String) = EditText(this).apply {
             this.hint = hint; textSize = 12f; setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
-            background = bg("#111827", "#334155"); setPadding(d(10), 0, d(10), 0); isSingleLine = true
+            background = bg("#090E1A", "#334155"); setPadding(d(10), 0, d(10), 0); isSingleLine = true
         }
 
         // Card 1: Live Button Scanner
         val scanCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = bg("#0F172A", "#1E293B", 12f)
+            orientation = LinearLayout.VERTICAL; background = bg("#0B1221", "#1E293B", 12f)
             setPadding(d(12), d(12), d(12), d(12))
         }
-        scanCard.addView(secTitle("🔍 Live Bot Button Scanner"))
+        scanCard.addView(secTitle("🔍 Live Bot Button Scanner", "#00FF9C"))
         scanCard.addView(TextView(this).apply {
-            text = "বটের সামনে এখন কোন বাটন আছে তা দেখে +Email / +Code দিয়ে সেট করুন, অথবা ▶ চেপে পরের পেজের বাটন আনুন।"
+            text = "বটের সামনে থাকা বাটনগুলো দেখে +Email / +Code / +Btn চাপুন অথবা ▶ চেপে পরের পেজ আনুন।"
             textSize = 11f; setTextColor(Color.parseColor("#94A3B8")); setPadding(0, 0, 0, d(8))
         })
 
         btnScan = Button(this).apply {
             text = "🔍 বটের বাটন দেখুন (Scan Live)"; isAllCaps = false; textSize = 12.5f
             setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
-            background = bg("#2563EB", "#3B82F6")
+            background = bg("#2563EB", "#38BDF8")
             setOnClickListener { performScan() }
         }
         scanCard.addView(btnScan, LinearLayout.LayoutParams(-1, d(40)).apply { bottomMargin = d(8) })
@@ -146,9 +153,50 @@ class BotFlowActivity : AppCompatActivity() {
         scanCard.addView(liveButtonsBox)
         body.addView(scanCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
 
-        // Card 2: Get Email Flow
+        // Card 2: + Add Custom Button
+        val customCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = bg("#0B1221", "#00FF9C", 12f)
+            setPadding(d(12), d(12), d(12), d(12))
+        }
+        customCard.addView(secTitle("➕ Add Custom Button (নতুন বাটন বানান)", "#00FF9C"))
+        customButtonsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        customCard.addView(customButtonsBox)
+
+        etCustomName = mkInput("বাটনের নাম দিন (যেমন: 💰 Balance বা 🔄 Refresh)")
+        customCard.addView(etCustomName, LinearLayout.LayoutParams(-1, d(38)).apply { topMargin = d(6); bottomMargin = d(6) })
+
+        etCustomSteps = mkInput("বটের বাটনগুলো কমা দিয়ে লিখুন (যেমন: Tasks, 0.0350)")
+        customCard.addView(etCustomSteps, LinearLayout.LayoutParams(-1, d(38)).apply { bottomMargin = d(6) })
+
+        cbCustomReadsCode = CheckBox(this).apply {
+            text = "এই বাটনে চাপ দিলে ৬ ডিজিটের কোড আসবে ও অটো কপি হবে"
+            textSize = 11f; setTextColor(Color.parseColor("#CBD5E1"))
+        }
+        customCard.addView(cbCustomReadsCode, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(8) })
+
+        val btnAddCustom = Button(this).apply {
+            text = "➕ Add Button to Home & Bubble"; isAllCaps = false; textSize = 12f
+            setTextColor(Color.parseColor("#020617")); setTypeface(null, Typeface.BOLD)
+            background = bg("#00FF9C", "#34D399")
+            setOnClickListener {
+                val nm = etCustomName.text.toString().trim()
+                val st = etCustomSteps.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                if (nm.isEmpty() || st.isEmpty()) {
+                    Toast.makeText(this@BotFlowActivity, "বাটনের নাম এবং বটের বাটন লিখুন!", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                BotFlowStore.addCustomButton(nm, st, cbCustomReadsCode.isChecked)
+                etCustomName.setText(""); etCustomSteps.setText(""); cbCustomReadsCode.isChecked = false
+                renderSavedFlows()
+                Toast.makeText(this@BotFlowActivity, "✅ বাটন '$nm' যুক্ত হয়েছে!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        customCard.addView(btnAddCustom, LinearLayout.LayoutParams(-1, d(40)))
+        body.addView(customCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
+
+        // Card 3: Get Email Flow
         val emailCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = bg("#0F172A", "#1E293B", 12f)
+            orientation = LinearLayout.VERTICAL; background = bg("#0B1221", "#1E293B", 12f)
             setPadding(d(12), d(12), d(12), d(12))
         }
         emailCard.addView(secTitle("📧 Get Email বাটন সিকোয়েন্স", "#34D399"))
@@ -173,9 +221,9 @@ class BotFlowActivity : AppCompatActivity() {
         emailCard.addView(addEmailRow)
         body.addView(emailCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
 
-        // Card 3: Get Code Flow
+        // Card 4: Get Code Flow
         val codeCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = bg("#0F172A", "#1E293B", 12f)
+            orientation = LinearLayout.VERTICAL; background = bg("#0B1221", "#1E293B", 12f)
             setPadding(d(12), d(12), d(12), d(12))
         }
         codeCard.addView(secTitle("🔢 Get Code বাটন সিকোয়েন্স", "#60A5FA"))
@@ -200,9 +248,9 @@ class BotFlowActivity : AppCompatActivity() {
         codeCard.addView(addCodeRow)
         body.addView(codeCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
 
-        // Card 4: Extra Code & Account Registered
+        // Card 5: Extra Code & Account Registered
         val extraCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = bg("#0F172A", "#1E293B", 12f)
+            orientation = LinearLayout.VERTICAL; background = bg("#0B1221", "#1E293B", 12f)
             setPadding(d(12), d(12), d(12), d(12))
         }
         extraCard.addView(secTitle("🤖 Extra Email Code ও Confirm বাটন", "#FBBF24"))
@@ -242,6 +290,9 @@ class BotFlowActivity : AppCompatActivity() {
         scroll.addView(body)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+
+        HackerFx.applyPressAnimToButtons(root)
+        HackerFx.entranceCascade(scanCard, customCard, emailCard, codeCard, extraCard, startDelayMs = 50L)
     }
 
     private fun performScan() {
@@ -283,10 +334,10 @@ class BotFlowActivity : AppCompatActivity() {
         for (b in buttons) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = bg("#111827", "#334155", 8f)
+                background = bg("#090E1A", "#334155", 8f)
                 setPadding(d(8), d(8), d(8), d(8))
             }
-            val tag = if (b.isReplyKeyboard) "[Keyboard]" else "[Inline]"
+            val tag = if (b.isReplyKeyboard) "[KB]" else "[Inline]"
             row.addView(TextView(this).apply {
                 text = "$tag  ${b.text}"
                 textSize = 12f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
@@ -296,9 +347,10 @@ class BotFlowActivity : AppCompatActivity() {
             val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             fun miniBtn(lbl: String, fill: String, stroke: String, w: Float, onClick: () -> Unit): Button =
                 Button(this).apply {
-                    text = lbl; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
+                    text = lbl; isAllCaps = false; textSize = 9.5f; setTextColor(Color.WHITE)
                     background = bg(fill, stroke, 7f); setPadding(0, 0, 0, 0)
-                    layoutParams = LinearLayout.LayoutParams(0, d(30), w).apply { marginEnd = d(4) }
+                    layoutParams = LinearLayout.LayoutParams(0, d(30), w).apply { marginEnd = d(3) }
+                    HackerFx.attachPressAnim(this)
                     setOnClickListener { onClick() }
                 }
 
@@ -317,28 +369,43 @@ class BotFlowActivity : AppCompatActivity() {
                     }
                 }
             })
-            btns.addView(miniBtn("+Email", "#059669", "#10B981", 0.9f) {
+            btns.addView(miniBtn("+Email", "#059669", "#10B981", 0.85f) {
                 BotFlowStore.emailSteps.add(b.text); BotFlowStore.save()
                 renderSavedFlows()
                 Toast.makeText(this, "Added to Get Email: ${b.text}", Toast.LENGTH_SHORT).show()
             })
-            btns.addView(miniBtn("+Code", "#2563EB", "#3B82F6", 0.9f) {
+            btns.addView(miniBtn("+Code", "#2563EB", "#3B82F6", 0.8f) {
                 BotFlowStore.codeSteps.add(b.text); BotFlowStore.save()
                 renderSavedFlows()
                 Toast.makeText(this, "Added to Get Code: ${b.text}", Toast.LENGTH_SHORT).show()
             })
-            btns.addView(miniBtn("Extra", "#B45309", "#F59E0B", 0.8f) {
-                BotFlowStore.extraEmailSteps.clear(); BotFlowStore.extraEmailSteps.add(b.text); BotFlowStore.save()
-                renderSavedFlows()
-                Toast.makeText(this, "Extra Email Code set!", Toast.LENGTH_SHORT).show()
+            btns.addView(miniBtn("+Btn", "#0D9488", "#14B8A6", 0.75f) {
+                val cur = etCustomSteps.text.toString().trim()
+                etCustomSteps.setText(if (cur.isEmpty()) b.text else "$cur, ${b.text}")
+                if (etCustomName.text.isNullOrBlank()) {
+                    val et = EditText(this).apply { setText(b.text); setTextColor(Color.BLACK) }
+                    AlertDialog.Builder(this)
+                        .setTitle("নতুন বাটনের নাম দিন")
+                        .setView(et)
+                        .setPositiveButton("Add") { _, _ ->
+                            val nm = et.text.toString().trim().ifEmpty { b.text }
+                            val st = etCustomSteps.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            BotFlowStore.addCustomButton(nm, st, false)
+                            etCustomSteps.setText("")
+                            renderSavedFlows()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
             })
-            btns.addView(miniBtn("Reg", "#7C3AED", "#8B5CF6", 0.7f) {
+            btns.addView(miniBtn("Reg", "#7C3AED", "#8B5CF6", 0.65f) {
                 BotFlowStore.registeredStep = b.text; BotFlowStore.save()
                 renderSavedFlows()
                 Toast.makeText(this, "Registered button set!", Toast.LENGTH_SHORT).show()
             }.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = 0 })
 
             row.addView(btns)
+            HackerFx.popShow(row)
             liveButtonsBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(6) })
         }
     }
@@ -356,7 +423,7 @@ class BotFlowActivity : AppCompatActivity() {
             list.forEachIndexed { idx, step ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    background = bg("#111827", "#334155", 7f); setPadding(d(8), d(4), d(4), d(4))
+                    background = bg("#090E1A", "#334155", 7f); setPadding(d(8), d(4), d(4), d(4))
                 }
                 row.addView(TextView(this).apply {
                     text = "${idx + 1}. $step"; textSize = 12f; setTextColor(Color.WHITE)
@@ -364,11 +431,34 @@ class BotFlowActivity : AppCompatActivity() {
                 row.addView(Button(this).apply {
                     text = "✖"; textSize = 10f; setTextColor(Color.WHITE)
                     background = bg("#991B1B", "#DC2626", 6f); setPadding(0, 0, 0, 0)
-                    setOnClickListener {
-                        list.removeAt(idx); BotFlowStore.save(); renderSavedFlows()
-                    }
+                    HackerFx.attachPressAnim(this)
+                    setOnClickListener { list.removeAt(idx); BotFlowStore.save(); renderSavedFlows() }
                 }, LinearLayout.LayoutParams(d(32), d(28)))
                 box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(4) })
+            }
+        }
+
+        customButtonsBox.removeAllViews()
+        val customs = BotFlowStore.snapshotCustomButtons()
+        if (customs.isEmpty()) {
+            customButtonsBox.addView(TextView(this).apply { text = "এখনো কোনো কাস্টম বাটন যুক্ত করা হয়নি।"; textSize = 11f; setTextColor(Color.parseColor("#64748B")) })
+        } else {
+            customs.forEachIndexed { idx, cb ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    background = bg("#090E1A", "#00FF9C", 7f); setPadding(d(8), d(6), d(4), d(6))
+                }
+                row.addView(TextView(this).apply {
+                    text = "${cb.label}  →  [${cb.steps.joinToString(" → ")}]" + if (cb.readsCode) " (Code)" else ""
+                    textSize = 11.5f; setTextColor(Color.parseColor("#A7F3D0"))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(Button(this).apply {
+                    text = "✖"; textSize = 10f; setTextColor(Color.WHITE)
+                    background = bg("#991B1B", "#DC2626", 6f); setPadding(0, 0, 0, 0)
+                    HackerFx.attachPressAnim(this)
+                    setOnClickListener { BotFlowStore.removeCustomButton(idx); renderSavedFlows() }
+                }, LinearLayout.LayoutParams(d(32), d(28)))
+                customButtonsBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(4) })
             }
         }
 
