@@ -153,13 +153,13 @@ object TgManager {
         }
     }
 
-    fun runGetExtraEmailCode(slot: Int, onCode: (String) -> Unit) {
+    fun runGetExtraEmailCode(slot: Int, allowReclick: Boolean = false, onCode: (String) -> Unit) {
         val tgIdx = tgIndexForSlot(slot)
         val s = session(tgIdx)
         if (s.stage != TgSession.AuthStage.READY) return
         scope.launch {
             try {
-                val code = s.runGetExtraEmailCodeFlow { ToolEngine.appendLog(it) }
+                val code = s.runGetExtraEmailCodeFlow(allowReclick) { ToolEngine.appendLog(it) }
                 copyClip("Extra Email Code", code)
                 ToolEngine.appendLog("📩 [S${slot + 1}] Extra 2FA Email Code: $code")
                 onCode(code)

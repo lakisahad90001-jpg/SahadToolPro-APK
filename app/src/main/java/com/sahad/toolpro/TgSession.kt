@@ -369,9 +369,10 @@ class TgSession(val index: Int) {
         })
     }
 
-    private suspend fun clickInlineButtonOnce(m: TdApi.Message, btn: TdApi.InlineKeyboardButton): Boolean {
+    private suspend fun clickInlineButtonOnce(m: TdApi.Message, btn: TdApi.InlineKeyboardButton, force: Boolean = false): Boolean {
         val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-        if (!clickedButtonKeys.add(key)) return false
+        if (!force && !clickedButtonKeys.add(key)) return false
+        if (force) clickedButtonKeys.add(key)
         val cb = btn.type as? TdApi.InlineKeyboardButtonTypeCallback ?: return false
         val res = sendTd(TdApi.GetCallbackQueryAnswer().apply {
             chatId = m.chatId
@@ -400,6 +401,7 @@ class TgSession(val index: Int) {
         minSeq: Long,
         timeoutMs: Long = 20_000,
         allowActiveKeyboard: Boolean = false,
+        allowReclick: Boolean = false,
         onLog: (String) -> Unit
     ): Pair<String, Long> {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -415,9 +417,9 @@ class TgSession(val index: Int) {
                 val btn = listInlineButtons(m).firstOrNull { matchBtnText(it.text, keyword) }
                 if (btn != null) {
                     val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-                    if (!clickedButtonKeys.contains(key)) {
+                    if (allowReclick || !clickedButtonKeys.contains(key)) {
                         val nextMinSeq = msgSeq + 1
-                        if (clickInlineButtonOnce(m, btn)) {
+                        if (clickInlineButtonOnce(m, btn, force = allowReclick)) {
                             onLog("🤖 [TG$index] Clicked '${btn.text.trim()}'")
                             return btn.text.trim() to nextMinSeq
                         }
@@ -564,6 +566,7 @@ class TgSession(val index: Int) {
     private suspend fun executeCodeStepsAndRead6Digit(
         steps: List<String>,
         timeoutMs: Long,
+        allowReclick: Boolean = false,
         onLog: (String) -> Unit
     ): String {
         val chatId = ensureBotChat()
@@ -581,6 +584,7 @@ class TgSession(val index: Int) {
                 minSeq = if (idx == 0) 0L else currentMinSeq,
                 timeoutMs = 20_000,
                 allowActiveKeyboard = (idx == 0),
+                allowReclick = allowReclick,
                 onLog = onLog
             )
             seqBeforeLast = res.second
@@ -615,7 +619,7 @@ class TgSession(val index: Int) {
 
     suspend fun runCustomFlow(steps: List<String>, readsCode: Boolean, onLog: (String) -> Unit): String? = withContext(Dispatchers.IO) {
         if (readsCode) {
-            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, onLog)
+            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, false, onLog)
         }
         val chatId = ensureBotChat()
         var currentMinSeq = 0L
@@ -635,11 +639,11 @@ class TgSession(val index: Int) {
     }
 
     suspend fun runGetCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, onLog)
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, false, onLog)
     }
 
-    suspend fun runGetExtraEmailCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, onLog)
+    suspend fun runGetExtraEmailCodeFlow(allowReclick: Boolean = false, onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, allowReclick, onLog)
     }
 
     suspend fun send2faKeyOnce(key: String, onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
@@ -667,7 +671,7 @@ class TgSession(val index: Int) {
                 val seq = msgUpdatedSeq[m.id] ?: 0L
                 if (seq < seqAfter2faKey) return@any false
                 val t = extractText(m).lowercase()
-                t.contains(promptKw) || t.contains("🍪") || t.contains("send") && t.contains("cookie")
+                t.contains(promptKw) || t.contains("🍪") || (t.contains("send") && t.contains("cookie"))
             }
             if (found) { promptSeen = true; break }
             delay(550)
@@ -679,7 +683,6 @@ class TgSession(val index: Int) {
         sendBotText(chatId, clean)
         onLog("🍪 [TG$index] Sent X Cookies to bot")
 
-        // ✅ Account registered বাটনটি Inline বা Reply Keyboard যেকোনোটাতেই ১ বার ক্লিক করা
         val reg = waitAndTriggerAnyButton(
             chatId = chatId,
             keyword = regKw,

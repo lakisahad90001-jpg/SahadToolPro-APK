@@ -30,8 +30,9 @@ import java.util.*
 class XSlotEngine(val slotIndex: Int) {
     enum class FlowState {
         IDLE, LOGIN_WAIT_USER_INPUT, LOGIN_CLICK_NEXT, LOGIN_WAIT_NEXT_SCREEN,
-        LOGIN_CLICK_SIGN_IN, LOGIN_WAIT_HOME, TFA_CLICK_AUTH_APP,
-        TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED, TFA_WAIT_QR_OR_KEY, TFA_SUBMIT_TOTP, TFA_WAIT_DONE
+        LOGIN_CLICK_SIGN_IN, LOGIN_WAIT_HOME, WAIT_RESEND_AND_RETRY_CODE,
+        TFA_CLICK_AUTH_APP, TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED,
+        TFA_WAIT_QR_OR_KEY, TFA_SUBMIT_TOTP, TFA_WAIT_DONE
     }
 
     private lateinit var appCtx: Context
@@ -56,6 +57,10 @@ class XSlotEngine(val slotIndex: Int) {
     private var autoCopiedKey = false
     private var autoCopiedCookies = false
     private var autoExtraCodeTriggered = false
+    private var codeScreenEnteredAtMs: Long = 0L
+    private var badCodeRetryCount: Int = 0
+    private var badCodeWas2fa: Boolean = false
+    private var resendSubStep: Int = 0
     private var loopTicks = 0
 
     var extractedKey = ""
@@ -193,12 +198,13 @@ class XSlotEngine(val slotIndex: Int) {
 
     private val jsHelpers = """
         function isVisible(el){if(!el)return false;var r=el.getBoundingClientRect();return r.width>0&&r.height>0;}
-        function setReactVal(el,val){if(!el)return false;el.focus();var d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;try{el.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:val}));}catch(e){el.dispatchEvent(new Event('input',{bubbles:true}));}el.dispatchEvent(new Event('change',{bubbles:true}));if(el.value!==val){try{el.select();document.execCommand('insertText',false,val);}catch(e){}}return el.value.length>0;}
+        function setReactVal(el,val){if(!el)return false;el.focus();var d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;try{el.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:val}));}catch(e){el.dispatchEvent(new Event('input',{bubbles:true}));}el.dispatchEvent(new Event('change',{bubbles:true}));if(val.length>0&&el.value!==val){try{el.select();document.execCommand('insertText',false,val);}catch(e){}}return val.length===0?el.value.length===0:el.value.length>0;}
         function pressEnter(el){if(!el)return;['keydown','keypress','keyup'].forEach(function(t){el.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});}
         function clickAction(el){if(!el)return false;try{el.scrollIntoView({block:'center'});}catch(e){}['pointerdown','mousedown','pointerup','mouseup','click'].forEach(function(ev){try{el.dispatchEvent(new MouseEvent(ev,{bubbles:true,cancelable:true,view:window}));}catch(e){}});try{el.click();}catch(e){}return true;}
         function clickBtn(texts){var els=Array.prototype.slice.call(document.querySelectorAll('button,[role="button"],input[type="submit"],a')).filter(function(el){return isVisible(el)&&!el.disabled&&el.getAttribute('aria-disabled')!=='true';});for(var j=0;j<texts.length;j++){for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].value||els[i].textContent||'').trim().toLowerCase();if(t===texts[j])return clickAction(els[i]);}}for(var j=0;j<texts.length;j++){for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].value||els[i].textContent||'').trim().toLowerCase();if(t.length<40&&t.indexOf(texts[j])!==-1)return clickAction(els[i]);}}return false;}
         function clickSendCodeExact(){var els=Array.prototype.slice.call(document.querySelectorAll('a,button,[role="button"],[role="link"],span')).filter(function(el){return isVisible(el)&&!el.disabled&&el.getAttribute('aria-disabled')!=='true';});for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].textContent||'').trim().toLowerCase();if(t==='send code'||t==='send email'){var tg=els[i].closest('a,button,[role="button"],[role="link"]')||els[i];clickAction(els[i]);if(tg!==els[i])clickAction(tg);return true;}}return false;}
         function clickSmallText(texts){var els=Array.prototype.slice.call(document.querySelectorAll('a,button,[role="button"],[role="link"],span,label,p,div')).filter(function(el){return isVisible(el);});els.sort(function(a,b){return (a.innerText||'').length-(b.innerText||'').length;});for(var j=0;j<texts.length;j++){for(var i=0;i<els.length;i++){var t=(els[i].innerText||els[i].textContent||'').trim().toLowerCase();if(t.length>0&&t.length<65&&t.indexOf(texts[j])!==-1){var tg=els[i].closest('a,button,[role="button"],[role="link"]')||els[i];clickAction(els[i]);if(tg!==els[i])clickAction(tg);return true;}}}return false;}
+        function hasBadCodeError(){var t=(document.body.innerText||'').toLowerCase();return t.indexOf('invalid')!==-1||t.indexOf('incorrect')!==-1||t.indexOf('wrong')!==-1||t.indexOf('expired')!==-1||t.indexOf('not match')!==-1||t.indexOf('not valid')!==-1;}
         function hasCantScan(){var t=(document.body.innerText||'').toLowerCase();return t.indexOf("can't scan")!==-1||t.indexOf("can’t scan")!==-1||t.indexOf("cant scan")!==-1;}
         function hasXError(){var t=(document.body.innerText||'').toLowerCase();return t.indexOf('something went wrong')!==-1||t.indexOf('try again later')!==-1;}
         function findTotpInput(){var sels=['[role="dialog"] input[autocomplete="one-time-code"]','[role="dialog"] input[inputmode="numeric"]','[role="dialog"] input[type="text"]','[role="dialog"] input[type="tel"]','[role="dialog"] input[type="number"]','input[autocomplete="one-time-code"]','input[inputmode="numeric"]','input[name*="code"]','input[id*="code"]','input[data-testid="ocfEnterTextTextInput"]'];for(var i=0;i<sels.length;i++){var l=document.querySelectorAll(sels[i]);for(var j=0;j<l.length;j++){if(isVisible(l[j])&&!l[j].closest('[role="search"]'))return l[j];}}var ae=document.activeElement;if(ae&&ae.tagName==='INPUT'&&isVisible(ae)&&!ae.closest('[role="search"]')){var at=(ae.type||'text').toLowerCase();if(at!=='checkbox'&&at!=='radio'&&at!=='password'&&at!=='hidden'&&at!=='submit'&&at!=='button')return ae;}var all=document.querySelectorAll('input');for(var k=0;k<all.length;k++){var p=all[k],tp=(p.type||'text').toLowerCase();var tid=((p.getAttribute('data-testid')||'')+' '+(p.placeholder||'')+' '+(p.id||'')).toLowerCase();if(isVisible(p)&&!p.closest('[role="search"]')&&tid.indexOf('search')===-1&&tid.indexOf('username')===-1&&tid.indexOf('email')===-1&&tp!=='checkbox'&&tp!=='radio'&&tp!=='password'&&tp!=='hidden'&&tp!=='submit'&&tp!=='button')return p;}return null;}
@@ -209,7 +215,8 @@ class XSlotEngine(val slotIndex: Int) {
 
     fun clearAllData(ctx: Context, openSignUpAfter: Boolean = false) {
         val wv = ensureWebView(ctx)
-        stopAutomation(); waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false; autoExtraCodeTriggered = false
+        stopAutomation(); waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false
+        autoExtraCodeTriggered = false; codeScreenEnteredAtMs = 0L; badCodeRetryCount = 0; resendSubStep = 0
         try { wv.clearFormData() } catch (_: Exception) {}
         try { wv.clearHistory() } catch (_: Exception) {}
         try { wv.clearCache(true); wv.clearMatches(); wv.clearSslPreferences() } catch (_: Exception) {}
@@ -233,12 +240,17 @@ class XSlotEngine(val slotIndex: Int) {
     private fun scheduleNextStep(ms: Long) { stepRunnable?.let { handler.removeCallbacks(it) }; if (!isRunning) return; val r = Runnable { runAutomationStep() }; stepRunnable = r; handler.postDelayed(r, ms) }
     private fun heartbeatLog(msg: String) { loopTicks++; if (loopTicks == 1 || loopTicks % 5 == 0) log("$msg (#$loopTicks)") }
 
+    private fun markCodeScreenTimeIfUnset() {
+        if (codeScreenEnteredAtMs == 0L) codeScreenEnteredAtMs = System.currentTimeMillis()
+    }
+
     fun startLogin(ctx: Context, email: String, username: String, password: String) {
         val wv = ensureWebView(ctx)
         savedEmail = email.trim(); savedUsername = username.trim(); savedPassword = password
         if (savedEmail.isEmpty() && savedUsername.isEmpty()) { ToolEngine.toast("Slot ${slotIndex + 1}: Email অথবা Username দিন!"); return }
         if (savedPassword.isEmpty()) { ToolEngine.toast("Slot ${slotIndex + 1}: Password দিন!"); return }
-        stopAutomation(); waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false; autoExtraCodeTriggered = false
+        stopAutomation(); waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false
+        autoExtraCodeTriggered = false; codeScreenEnteredAtMs = 0L; badCodeRetryCount = 0; resendSubStep = 0
         isEmailLoginMode = savedEmail.isNotEmpty()
         extractedKey = ""; extractedCookies = ""; statusText = "● RUNNING"
         val cookieMgr = cm()
@@ -253,7 +265,9 @@ class XSlotEngine(val slotIndex: Int) {
 
     fun start2faFlow(ctx: Context, tfaPass: String) {
         val wv = ensureWebView(ctx); saved2faPassword = tfaPass; stopAutomation()
-        waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false; statusText = "● 2FA SETUP"
+        waitingFor2faCode = false; autoCopiedKey = false; autoCopiedCookies = false
+        autoExtraCodeTriggered = false; codeScreenEnteredAtMs = 0L; badCodeRetryCount = 0; resendSubStep = 0
+        statusText = "● 2FA SETUP"
         log("🔐 Navigating to 2FA Setup..."); isRunning = true; currentState = FlowState.TFA_CLICK_AUTH_APP; loopTicks = 0
         wv.loadUrl("https://x.com/settings/account/login_verification"); scheduleNextStep(2500); notifyChanged()
     }
@@ -291,8 +305,8 @@ class XSlotEngine(val slotIndex: Int) {
         }
     }
 
-    private fun triggerAutoExtraCodeIfEnabled() {
-        if (autoExtraCodeTriggered) return
+    private fun triggerAutoExtraCodeIfEnabled(allowReclick: Boolean = false) {
+        if (!allowReclick && autoExtraCodeTriggered) return
         if (!TgManager.isAutoEnabledForSlot(slotIndex)) return
         val tgIdx = TgManager.tgIndexForSlot(slotIndex)
         if (!TgManager.isReady(tgIdx)) {
@@ -301,9 +315,35 @@ class XSlotEngine(val slotIndex: Int) {
         }
         autoExtraCodeTriggered = true
         log("🤖 Auto TG: Fetching Extra 2FA Email Code...")
-        TgManager.runGetExtraEmailCode(slotIndex) { code ->
-            submitCode(appCtx, code) {}
+        TgManager.runGetExtraEmailCode(slotIndex, allowReclick) { code ->
+            if (currentState != FlowState.IDLE) {
+                submitCode(appCtx, code) {}
+            }
         }
+    }
+
+    private fun handleBadCode(is2fa: Boolean) {
+        val autoReady = TgManager.isAutoEnabledForSlot(slotIndex) && TgManager.isReady(TgManager.tgIndexForSlot(slotIndex))
+        if (!autoReady || badCodeRetryCount >= 3) {
+            statusText = "● BAD CODE"
+            log("❌ Invalid code! Retry manually.")
+            waitingFor2faCode = is2fa
+            isRunning = false
+            notifyChanged()
+            return
+        }
+        badCodeRetryCount++
+        badCodeWas2fa = is2fa
+        resendSubStep = 0
+        markCodeScreenTimeIfUnset()
+        val elapsed = System.currentTimeMillis() - codeScreenEnteredAtMs
+        val waitMs = (32_000L - elapsed).coerceAtLeast(1_000L)
+        statusText = "● RESEND WAIT"
+        log("❌ Invalid code! Waiting ${waitMs / 1000}s (32s timer) for Send again (#$badCodeRetryCount)...")
+        currentState = FlowState.WAIT_RESEND_AND_RETRY_CODE
+        isRunning = true
+        scheduleNextStep(waitMs)
+        notifyChanged()
     }
 
     private fun startDobWatcher() {
@@ -397,10 +437,11 @@ class XSlotEngine(val slotIndex: Int) {
                         "x_error" -> { statusText = "● X ERROR"; log("⚠️ X Error."); stopAutomation(); notifyChanged() }
                         "pass" -> { log("🔑 Password filled."); currentState = FlowState.LOGIN_CLICK_SIGN_IN; loopTicks = 0; scheduleNextStep(700) }
                         "chal" -> { log("🛡️ Username challenge filled."); loopTicks = 0; scheduleNextStep(2000) }
-                        "send" -> { log("📨 Clicked Send code."); loopTicks = 0; scheduleNextStep(3000) }
+                        "send" -> { markCodeScreenTimeIfUnset(); log("📨 Clicked Send code."); loopTicks = 0; scheduleNextStep(3000) }
                         "code" -> {
+                            markCodeScreenTimeIfUnset()
                             statusText = "● WAIT CODE"; log("⏳ Code requested!"); waitingFor2faCode = false; isRunning = false; notifyChanged()
-                            triggerAutoExtraCodeIfEnabled()
+                            triggerAutoExtraCodeIfEnabled(false)
                         }
                         "still_user" -> { currentState = FlowState.LOGIN_CLICK_NEXT; scheduleNextStep(900) }
                         else -> { heartbeatLog("⏳ Waiting next screen..."); scheduleNextStep(1500) }
@@ -423,18 +464,69 @@ class XSlotEngine(val slotIndex: Int) {
                 if (getRawCookies().contains("auth_token=") || (wv.url ?: "").contains("/home")) {
                     log("🎉 Login successful!"); extractCookiesNow(); start2faFlow(appCtx, saved2faPassword)
                 } else {
-                    evalJs("(function(){ $jsHelpers if(hasXError())return{status:'x_error'}; var p=document.querySelector('input[name=\"password\"],input[type=\"password\"]'); if(p&&isVisible(p))return{status:'pass'}; var ci=findCodeInput(); if(ci){var t=(document.body.innerText||'').toLowerCase(); if(t.indexOf('invalid')!==-1||t.indexOf('incorrect')!==-1||t.indexOf('wrong')!==-1)return{status:'bad'}; if(!ci.value||ci.value.length===0)return{status:'code'}; return{status:'proc'};} if(clickSendCodeExact())return{status:'send'}; return{status:'wait'}; })();") { obj ->
+                    evalJs("(function(){ $jsHelpers if(hasXError())return{status:'x_error'}; var p=document.querySelector('input[name=\"password\"],input[type=\"password\"]'); if(p&&isVisible(p))return{status:'pass'}; var ci=findCodeInput(); if(ci){if(hasBadCodeError())return{status:'bad'}; if(!ci.value||ci.value.length===0)return{status:'code'}; return{status:'proc'};} if(clickSendCodeExact())return{status:'send'}; return{status:'wait'}; })();") { obj ->
                         when (obj?.optString("status")) {
                             "x_error" -> { statusText = "● X ERROR"; log("⚠️ X Error."); stopAutomation(); notifyChanged() }
                             "pass" -> { currentState = FlowState.LOGIN_CLICK_SIGN_IN; scheduleNextStep(1000) }
-                            "send" -> { log("📨 Clicked Send code."); scheduleNextStep(3000) }
-                            "bad" -> { statusText = "● BAD CODE"; log("❌ Invalid code! Retry."); waitingFor2faCode = false; isRunning = false; notifyChanged() }
+                            "send" -> { markCodeScreenTimeIfUnset(); log("📨 Clicked Send code."); scheduleNextStep(3000) }
+                            "bad" -> handleBadCode(false)
                             "code" -> {
+                                markCodeScreenTimeIfUnset()
                                 statusText = "● WAIT CODE"; log("⏳ Code requested!"); waitingFor2faCode = false; isRunning = false; notifyChanged()
-                                triggerAutoExtraCodeIfEnabled()
+                                triggerAutoExtraCodeIfEnabled(false)
                             }
                             "proc" -> { heartbeatLog("⏳ Verifying code..."); scheduleNextStep(2000) }
                             else -> { heartbeatLog("⏳ Waiting Login..."); scheduleNextStep(1800) }
+                        }
+                    }
+                }
+            }
+
+            FlowState.WAIT_RESEND_AND_RETRY_CODE -> {
+                evalJs("""(function(){ $jsHelpers
+                    var ci=findCodeInput(); if(ci) setReactVal(ci,'');
+                    if(clickBtn(['send email again','send again','resend email','resend code','resend','send code','send email'])
+                       || clickSmallText(['send email again','send again','resend email','resend code'])){
+                        return {status:'sent'};
+                    }
+                    if(clickSmallText(["didn't receive","didnt receive","didn’t receive","need another"])){
+                        return {status:'menu'};
+                    }
+                    return {status:'miss'};
+                })();""") { obj ->
+                    when (obj?.optString("status")) {
+                        "sent" -> {
+                            log("📨 Clicked Send again! Fetching fresh code from bot...")
+                            codeScreenEnteredAtMs = System.currentTimeMillis()
+                            autoExtraCodeTriggered = false
+                            waitingFor2faCode = badCodeWas2fa
+                            statusText = "● WAIT CODE"
+                            isRunning = false
+                            currentState = if (badCodeWas2fa) FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED else FlowState.LOGIN_WAIT_HOME
+                            notifyChanged()
+                            handler.postDelayed({
+                                if (currentState != FlowState.IDLE) triggerAutoExtraCodeIfEnabled(allowReclick = true)
+                            }, 2500)
+                        }
+                        "menu" -> {
+                            log("📂 Opened resend options menu...")
+                            scheduleNextStep(1200)
+                        }
+                        else -> {
+                            resendSubStep++
+                            if (resendSubStep <= 5) {
+                                heartbeatLog("⏳ Looking for Send again...")
+                                scheduleNextStep(1500)
+                            } else {
+                                log("⚠️ 'Send again' not found, trying bot code anyway...")
+                                codeScreenEnteredAtMs = System.currentTimeMillis()
+                                waitingFor2faCode = badCodeWas2fa
+                                statusText = "● WAIT CODE"
+                                isRunning = false
+                                currentState = if (badCodeWas2fa) FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED else FlowState.LOGIN_WAIT_HOME
+                                notifyChanged()
+                                triggerAutoExtraCodeIfEnabled(allowReclick = true)
+                            }
                         }
                     }
                 }
@@ -445,7 +537,7 @@ class XSlotEngine(val slotIndex: Int) {
                     when (obj?.optString("status")) {
                         "x_error" -> { statusText = "● X ERROR"; log("⚠️ X Error on 2FA."); stopAutomation(); notifyChanged() }
                         "ok" -> { log("✅ Clicked Authentication app."); currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED; loopTicks = 0; scheduleNextStep(2200) }
-                        "send" -> { log("📨 Clicked Send code."); currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED; loopTicks = 0; scheduleNextStep(3000) }
+                        "send" -> { markCodeScreenTimeIfUnset(); log("📨 Clicked Send code."); currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED; loopTicks = 0; scheduleNextStep(3000) }
                         "pass", "code" -> { currentState = FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED; loopTicks = 0; scheduleNextStep(500) }
                         "gs" -> { log("🚀 Clicked Get Started."); currentState = FlowState.TFA_WAIT_QR_OR_KEY; loopTicks = 0; scheduleNextStep(2500) }
                         "qr" -> { currentState = FlowState.TFA_WAIT_QR_OR_KEY; loopTicks = 0; scheduleNextStep(800) }
@@ -455,16 +547,17 @@ class XSlotEngine(val slotIndex: Int) {
             }
             FlowState.TFA_WAIT_PASSWORD_OR_CODE_OR_STARTED -> {
                 val sp = JSONObject.quote(saved2faPassword.ifEmpty { savedPassword })
-                evalJs("(function(){ $jsHelpers if(hasXError())return{status:'x_error'}; if(clickBtn(['get started']))return{status:'gs'}; var p=document.querySelector('input[type=\"password\"],input[name=\"password\"],input[name=\"current_password\"]'); if(p&&isVisible(p)){if(!p.value||p.value.length===0){setReactVal(p,$sp);return{status:'pf'};} if(!clickBtn(['confirm','next','continue','verify','submit']))pressEnter(p); return{status:'ps'};} var ci=findCodeInput(); if(ci){var t=(document.body.innerText||'').toLowerCase(); if(t.indexOf('invalid')!==-1||t.indexOf('incorrect')!==-1||t.indexOf('wrong')!==-1)return{status:'bad'}; if(!ci.value||ci.value.length===0)return{status:'code'}; return{status:'proc'};} if(clickSendCodeExact())return{status:'send'}; if(hasCantScan()||extractQr(false).found)return{status:'qr'}; if(!document.querySelector('[role=\"dialog\"]'))clickSmallText(['authentication app']); return{status:'wait'}; })();") { obj ->
+                evalJs("(function(){ $jsHelpers if(hasXError())return{status:'x_error'}; if(clickBtn(['get started']))return{status:'gs'}; var p=document.querySelector('input[type=\"password\"],input[name=\"password\"],input[name=\"current_password\"]'); if(p&&isVisible(p)){if(!p.value||p.value.length===0){setReactVal(p,$sp);return{status:'pf'};} if(!clickBtn(['confirm','next','continue','verify','submit']))pressEnter(p); return{status:'ps'};} var ci=findCodeInput(); if(ci){if(hasBadCodeError())return{status:'bad'}; if(!ci.value||ci.value.length===0)return{status:'code'}; return{status:'proc'};} if(clickSendCodeExact())return{status:'send'}; if(hasCantScan()||extractQr(false).found)return{status:'qr'}; if(!document.querySelector('[role=\"dialog\"]'))clickSmallText(['authentication app']); return{status:'wait'}; })();") { obj ->
                     when (obj?.optString("status")) {
                         "x_error" -> { statusText = "● X ERROR"; log("⚠️ X Error."); stopAutomation(); notifyChanged() }
-                        "send" -> { log("📨 Clicked Send code."); loopTicks = 0; scheduleNextStep(3000) }
+                        "send" -> { markCodeScreenTimeIfUnset(); log("📨 Clicked Send code."); loopTicks = 0; scheduleNextStep(3000) }
                         "pf" -> { log("🔑 2FA password filled."); scheduleNextStep(800) }
                         "ps" -> { heartbeatLog("🔑 2FA password submitted..."); scheduleNextStep(2000) }
-                        "bad" -> { statusText = "● BAD CODE"; log("❌ Invalid 2FA code!"); waitingFor2faCode = true; isRunning = false; notifyChanged() }
+                        "bad" -> handleBadCode(true)
                         "code" -> {
+                            markCodeScreenTimeIfUnset()
                             statusText = "● WAIT CODE"; log("⏳ 2FA Code requested!"); waitingFor2faCode = true; isRunning = false; notifyChanged()
-                            triggerAutoExtraCodeIfEnabled()
+                            triggerAutoExtraCodeIfEnabled(false)
                         }
                         "proc" -> { heartbeatLog("⏳ Submitting 2FA code..."); scheduleNextStep(2000) }
                         "gs" -> { log("🚀 Clicked Get Started."); currentState = FlowState.TFA_WAIT_QR_OR_KEY; loopTicks = 0; scheduleNextStep(2500) }
@@ -591,5 +684,5 @@ class XSlotEngine(val slotIndex: Int) {
             @Suppress("DEPRECATION") val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SahadTool")
             if (!dir.exists()) dir.mkdirs(); FileOutputStream(File(dir, name)).use { it.write(content.toByteArray()) }; true
         }
-    } catch (e: Exception) { log("❌ Save error: ${e.message}"); false }
+   } catch (e: Exception) { log("❌ Save error: ${e.message}"); false }
 }
