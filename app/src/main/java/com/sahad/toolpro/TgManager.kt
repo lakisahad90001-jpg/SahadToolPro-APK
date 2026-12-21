@@ -28,6 +28,8 @@ object TgManager {
         private set
     var autoTgSlot2 = false
         private set
+    var lastGeneratedName = ""
+        private set
 
     fun init(ctx: Context) {
         if (!::appCtx.isInitialized) appCtx = ctx.applicationContext
@@ -87,12 +89,16 @@ object TgManager {
             try {
                 s.resetTaskGuards()
                 val creds = s.runGetEmailFlow { ToolEngine.appendLog(it) }
-                copyClip("Login", creds.login)
+                lastGeneratedName = creds.name
+                copyClip("Email", creds.email)
                 delay(120)
                 copyClip("Password", creds.password)
                 delay(120)
-                copyClip("Email", creds.email)
-                ToolEngine.appendLog("📋 [S${slot + 1}] Auto-filled & copied Login/Pass/Email!")
+                copyClip("Login", creds.login)
+                delay(120)
+                copyClip("Name", creds.name)
+                ToolEngine.appendLog("🇺🇸 [S${slot + 1}] Name: ${creds.name}")
+                ToolEngine.appendLog("📋 [S${slot + 1}] Copied Email/Pass/Login/Name & filled boxes!")
                 onCreds(creds)
             } catch (e: CancellationException) {
                 throw e

@@ -12,7 +12,12 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
-data class ParsedBotCreds(val login: String, val password: String, val email: String)
+data class ParsedBotCreds(
+    val login: String,
+    val password: String,
+    val email: String,
+    val name: String
+)
 
 data class LiveBotButton(
     val text: String,
@@ -369,10 +374,9 @@ class TgSession(val index: Int) {
         })
     }
 
-    private suspend fun clickInlineButtonOnce(m: TdApi.Message, btn: TdApi.InlineKeyboardButton, force: Boolean = false): Boolean {
+    private suspend fun clickInlineButtonOnce(m: TdApi.Message, btn: TdApi.InlineKeyboardButton): Boolean {
         val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-        if (!force && !clickedButtonKeys.add(key)) return false
-        if (force) clickedButtonKeys.add(key)
+        if (!clickedButtonKeys.add(key)) return false
         val cb = btn.type as? TdApi.InlineKeyboardButtonTypeCallback ?: return false
         val res = sendTd(TdApi.GetCallbackQueryAnswer().apply {
             chatId = m.chatId
@@ -401,7 +405,6 @@ class TgSession(val index: Int) {
         minSeq: Long,
         timeoutMs: Long = 20_000,
         allowActiveKeyboard: Boolean = false,
-        allowReclick: Boolean = false,
         onLog: (String) -> Unit
     ): Pair<String, Long> {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -417,9 +420,9 @@ class TgSession(val index: Int) {
                 val btn = listInlineButtons(m).firstOrNull { matchBtnText(it.text, keyword) }
                 if (btn != null) {
                     val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-                    if (allowReclick || !clickedButtonKeys.contains(key)) {
+                    if (!clickedButtonKeys.contains(key)) {
                         val nextMinSeq = msgSeq + 1
-                        if (clickInlineButtonOnce(m, btn, force = allowReclick)) {
+                        if (clickInlineButtonOnce(m, btn)) {
                             onLog("🤖 [TG$index] Clicked '${btn.text.trim()}'")
                             return btn.text.trim() to nextMinSeq
                         }
@@ -503,6 +506,20 @@ class TgSession(val index: Int) {
         }
     }
 
+    private fun generateAmericanName(): String {
+        val firsts = listOf(
+            "James", "Michael", "Daniel", "Matthew", "Ethan", "Logan", "Noah", "Lucas", "Mason", "Liam",
+            "Jacob", "Ryan", "Tyler", "Brandon", "Austin", "Caleb", "Nathan", "Dylan", "Owen", "Hunter",
+            "Olivia", "Emma", "Sophia", "Ava", "Mia", "Emily", "Chloe", "Grace", "Hannah", "Madison"
+        )
+        val lasts = listOf(
+            "Carter", "Bennett", "Parker", "Cooper", "Morgan", "Reed", "Evans", "Collins", "Brooks", "Foster",
+            "Miller", "Davis", "Wilson", "Taylor", "Anderson", "Thomas", "Jackson", "White", "Harris", "Martin",
+            "Walker", "Young", "Allen", "King", "Wright", "Scott", "Torres", "Hill", "Adams", "Baker"
+        )
+        return "${firsts.random()} ${lasts.random()}"
+    }
+
     suspend fun runGetEmailFlow(onLog: (String) -> Unit): ParsedBotCreds = withContext(Dispatchers.IO) {
         val chatId = ensureBotChat()
         val steps = BotFlowStore.snapshotEmailSteps()
@@ -540,7 +557,9 @@ class TgSession(val index: Int) {
                 val pass = Regex("(?im)^\\s*Password\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 val email = Regex("(?im)^\\s*Email\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 if (!login.isNullOrBlank() && !pass.isNullOrBlank() && !email.isNullOrBlank()) {
-                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim())
+                    val botName = Regex("(?im)^\\s*Name\\s*:\\s*(.+)$").find(txt)?.groupValues?.get(1)?.trim()
+                    val finalName = if (!botName.isNullOrBlank()) botName else generateAmericanName()
+                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim(), finalName)
                 }
             }
             polls++
@@ -566,7 +585,6 @@ class TgSession(val index: Int) {
     private suspend fun executeCodeStepsAndRead6Digit(
         steps: List<String>,
         timeoutMs: Long,
-        allowReclick: Boolean = false,
         onLog: (String) -> Unit
     ): String {
         val chatId = ensureBotChat()
@@ -584,7 +602,6 @@ class TgSession(val index: Int) {
                 minSeq = if (idx == 0) 0L else currentMinSeq,
                 timeoutMs = 20_000,
                 allowActiveKeyboard = (idx == 0),
-                allowReclick = allowReclick,
                 onLog = onLog
             )
             seqBeforeLast = res.second
@@ -619,7 +636,7 @@ class TgSession(val index: Int) {
 
     suspend fun runCustomFlow(steps: List<String>, readsCode: Boolean, onLog: (String) -> Unit): String? = withContext(Dispatchers.IO) {
         if (readsCode) {
-            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, false, onLog)
+            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, onLog)
         }
         val chatId = ensureBotChat()
         var currentMinSeq = 0L
@@ -639,11 +656,11 @@ class TgSession(val index: Int) {
     }
 
     suspend fun runGetCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, false, onLog)
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, onLog)
     }
 
-    suspend fun runGetExtraEmailCodeFlow(allowReclick: Boolean = false, onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, allowReclick, onLog)
+    suspend fun runGetExtraEmailCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, onLog)
     }
 
     suspend fun send2faKeyOnce(key: String, onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
