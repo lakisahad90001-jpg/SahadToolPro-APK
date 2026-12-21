@@ -153,13 +153,13 @@ object TgManager {
         }
     }
 
-    fun runGetExtraEmailCode(slot: Int, allowReclick: Boolean = false, onCode: (String) -> Unit) {
+    fun runGetExtraEmailCode(slot: Int, onCode: (String) -> Unit) {
         val tgIdx = tgIndexForSlot(slot)
         val s = session(tgIdx)
         if (s.stage != TgSession.AuthStage.READY) return
         scope.launch {
             try {
-                val code = s.runGetExtraEmailCodeFlow(allowReclick) { ToolEngine.appendLog(it) }
+                val code = s.runGetExtraEmailCodeFlow { ToolEngine.appendLog(it) }
                 copyClip("Extra Email Code", code)
                 ToolEngine.appendLog("📩 [S${slot + 1}] Extra 2FA Email Code: $code")
                 onCode(code)
@@ -193,6 +193,25 @@ object TgManager {
                 s.waitCookiePromptSendAndRegister(cookies) { ToolEngine.appendLog(it) }
             } catch (e: Exception) {
                 ToolEngine.appendLog("❌ [TG$tgIdx] Cookie/Reg: ${e.message}")
+            }
+        }
+    }
+
+    fun sendKeyThenCookiesAndRegister(slot: Int, key: String, cookies: String) {
+        val tgIdx = tgIndexForSlot(slot)
+        val s = session(tgIdx)
+        if (s.stage != TgSession.AuthStage.READY) return
+        scope.launch {
+            try {
+                if (key.isNotBlank()) {
+                    s.send2faKeyOnce(key) { ToolEngine.appendLog(it) }
+                    delay(800)
+                }
+                if (cookies.isNotBlank()) {
+                    s.waitCookiePromptSendAndRegister(cookies) { ToolEngine.appendLog(it) }
+                }
+            } catch (e: Exception) {
+                ToolEngine.appendLog("❌ [TG$tgIdx] Key/Cookie/Reg: ${e.message}")
             }
         }
     }
