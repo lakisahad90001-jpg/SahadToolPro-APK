@@ -12,7 +12,12 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
-data class ParsedBotCreds(val login: String, val password: String, val email: String)
+data class ParsedBotCreds(
+    val login: String,
+    val password: String,
+    val email: String,
+    val name: String
+)
 
 data class LiveBotButton(
     val text: String,
@@ -503,6 +508,20 @@ class TgSession(val index: Int) {
         }
     }
 
+    private fun generateAmericanName(): String {
+        val firsts = listOf(
+            "James", "Michael", "Daniel", "Matthew", "Ethan", "Logan", "Noah", "Lucas", "Mason", "Liam",
+            "Jacob", "Ryan", "Tyler", "Brandon", "Austin", "Caleb", "Nathan", "Dylan", "Owen", "Hunter",
+            "Olivia", "Emma", "Sophia", "Ava", "Mia", "Emily", "Chloe", "Grace", "Hannah", "Madison"
+        )
+        val lasts = listOf(
+            "Carter", "Bennett", "Parker", "Cooper", "Morgan", "Reed", "Evans", "Collins", "Brooks", "Foster",
+            "Miller", "Davis", "Wilson", "Taylor", "Anderson", "Thomas", "Jackson", "White", "Harris", "Martin",
+            "Walker", "Young", "Allen", "King", "Wright", "Scott", "Torres", "Hill", "Adams", "Baker"
+        )
+        return "${firsts.random()} ${lasts.random()}"
+    }
+
     suspend fun runGetEmailFlow(onLog: (String) -> Unit): ParsedBotCreds = withContext(Dispatchers.IO) {
         val chatId = ensureBotChat()
         val steps = BotFlowStore.snapshotEmailSteps()
@@ -540,7 +559,9 @@ class TgSession(val index: Int) {
                 val pass = Regex("(?im)^\\s*Password\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 val email = Regex("(?im)^\\s*Email\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 if (!login.isNullOrBlank() && !pass.isNullOrBlank() && !email.isNullOrBlank()) {
-                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim())
+                    val botName = Regex("(?im)^\\s*Name\\s*:\\s*(.+)$").find(txt)?.groupValues?.get(1)?.trim()
+                    val finalName = if (!botName.isNullOrBlank()) botName else generateAmericanName()
+                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim(), finalName)
                 }
             }
             polls++

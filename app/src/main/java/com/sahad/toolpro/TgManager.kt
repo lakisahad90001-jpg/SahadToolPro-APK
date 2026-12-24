@@ -3,6 +3,8 @@ package com.sahad.toolpro
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.*
 
 object TgManager {
@@ -11,6 +13,7 @@ object TgManager {
 
     private lateinit var appCtx: Context
     private var initialized = false
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val slotJobs = HashMap<Int, Job>()
 
@@ -71,9 +74,15 @@ object TgManager {
     }
 
     private fun copyClip(label: String, text: String) {
-        if (!::appCtx.isInitialized || text.isEmpty()) return
-        val cb = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText(label, text))
+        if (!::appCtx.isInitialized || text.isBlank()) return
+        val runnable = Runnable {
+            try {
+                val cb = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText(label, text))
+            } catch (_: Exception) {}
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) runnable.run()
+        else mainHandler.post(runnable)
     }
 
     fun runGetEmail(slot: Int, onCreds: (ParsedBotCreds) -> Unit) {
@@ -88,13 +97,23 @@ object TgManager {
             try {
                 s.resetTaskGuards()
                 val creds = s.runGetEmailFlow { ToolEngine.appendLog(it) }
-                copyClip("Login", creds.login)
-                delay(100)
-                copyClip("Password", creds.password)
-                delay(100)
-                copyClip("Email", creds.email)
-                ToolEngine.appendLog("📋 [S${slot + 1}] Auto-filled & copied Login/Pass/Email!")
+                ToolEngine.slot(slot).apply {
+                    savedEmail = creds.email
+                    savedUsername = creds.login
+                    savedPassword = creds.password
+                    savedName = creds.name
+                }
                 onCreds(creds)
+
+                copyClip("Login", creds.login)
+                delay(450)
+                copyClip("Password", creds.password)
+                delay(450)
+                copyClip("Email", creds.email)
+                delay(450)
+                copyClip("Name", creds.name)
+                ToolEngine.appendLog("📋 [S${slot + 1}] Copied Login, Pass, Email & Name (${creds.name})!")
+                ToolEngine.toast("✅ Copied + Name: ${creds.name}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

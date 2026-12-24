@@ -1,12 +1,12 @@
 package com.sahad.toolpro
 
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.view.*
 import android.widget.*
@@ -90,14 +90,25 @@ class FloatingToolService : Service() {
 
     private var wBtnEndBot: Button? = null
     private var wBtnEndSheet: Button? = null
+    private var wBtnLoginMode1: Button? = null
+    private var wBtnLoginMode2: Button? = null
     private var wCustomBox1: LinearLayout? = null
     private var wCustomBox2: LinearLayout? = null
+    private var wVaultCard: LinearLayout? = null
     private var ballPulseAnim: ObjectAnimator? = null
+    private val motionAnims = ArrayList<ValueAnimator>()
 
     private var isPanelOpen = false
     private var isMonitorTab = false
     private var activeWebSlot = -1
     private var lastLogLen = -1
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val timerTick = object : Runnable {
+        override fun run() {
+            if (isPanelOpen) updateStatusLine()
+            timerHandler.postDelayed(this, 1000L)
+        }
+    }
     private val engineListener: () -> Unit = { syncFromEngine() }
     private val flowListener: () -> Unit = { Handler(Looper.getMainLooper()).post { renderCustomButtons() } }
 
@@ -124,10 +135,24 @@ class FloatingToolService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 260 }
 
-        bindViews(); injectSheetControls(); setupDrag(); setupActions()
-        ivFloatingBall.setImageResource(R.drawable.ic_hacker_mask)
-        ballPulseAnim = HackerFx.pulseGlow(ivFloatingBall, 0.85f, 1.06f, 1800L)
-        HackerFx.applyPressAnimToButtons(panelLayout)
+        bindViews(); injectProControls(); setupDrag(); setupActions()
+
+        val dp = resources.displayMetrics.density
+        ballLayout.setPadding((3 * dp).toInt(), (3 * dp).toInt(), (3 * dp).toInt(), (3 * dp).toInt())
+        ivFloatingBall.setImageResource(R.mipmap.ic_launcher)
+        ivFloatingBall.scaleType = ImageView.ScaleType.CENTER_CROP
+        HackerFx.makeCircular(ivFloatingBall)
+        HackerFx.makeCircular(ballLayout)
+        motionAnims.add(HackerFx.animateNeonCycle(ballLayout, "#0B1221", 32f, 2.4f, 2400L))
+        ballPulseAnim = HackerFx.pulseGlow(ballLayout, 0.88f, 1.07f, 1600L)
+
+        motionAnims.add(HackerFx.animateNeonCycle(panelLayout, "#070D19", 14f, 1.8f, 3600L))
+        motionAnims.add(HackerFx.animateBorderColor(wSlot2Card, "#0B1221", "#38BDF8", "#A855F7", 10f, 1.4f, 2200L))
+        motionAnims.add(HackerFx.animateGradientText(tvWidgetStatus))
+        HackerFx.styleGlassSurface(wLogScrollView, "#060B15", "#030712", "#1E293B", 10f)
+        HackerFx.upgradeLegacyButtons(panelLayout)
+        HackerFx.applyFocusGlowToInputs(panelLayout)
+
         wm.addView(overlayView, params)
         ToolEngine.slot0.attachWebViewTo(this, bgWebHost)
         if (ToolEngine.dualMode) ToolEngine.slot1.attachWebViewTo(this, bgWebHost2)
@@ -137,6 +162,7 @@ class FloatingToolService : Service() {
         BotFlowStore.addListener(flowListener)
         renderCustomButtons()
         syncFromEngine()
+        timerHandler.post(timerTick)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -202,44 +228,168 @@ class FloatingToolService : Service() {
         wSlot2Card.addView(wCustomBox2)
     }
 
-    private fun injectSheetControls() {
+    private fun wrapUsernameWithToggle(etUser: EditText, slotIdx: Int): Button {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val btn = Button(this).apply { isAllCaps = false; textSize = 9.5f; isSingleLine = true; setPadding(d(4), 0, d(4), 0) }
+        btn.setOnClickListener {
+            val s = ToolEngine.slot(slotIdx)
+            s.useEmailLogin = !s.useEmailLogin
+            refreshLoginModeButtons()
+            HackerFx.popShow(btn)
+            ToolEngine.toast(if (s.useEmailLogin) "S${slotIdx + 1}: Email Login (Sheet=User)" else "S${slotIdx + 1}: Username Login")
+            ToolEngine.notifyListenersPublic()
+        }
+        val parent = etUser.parent as? ViewGroup
+        if (parent is LinearLayout) {
+            val idx = parent.indexOfChild(etUser)
+            val lp = etUser.layoutParams
+            parent.removeViewAt(idx)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val h = if (lp.height > 0) lp.height else d(34)
+            row.addView(etUser, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = d(4) })
+            row.addView(btn, LinearLayout.LayoutParams(d(68), h))
+            parent.addView(row, idx, lp)
+        }
+        return btn
+    }
+
+    private fun refreshLoginModeButtons() {
+        fun style(b: Button?, slotIdx: Int) {
+            b ?: return
+            val isEm = ToolEngine.slot(slotIdx).useEmailLogin
+            b.text = if (isEm) "📧 Email" else "👤 User"
+            if (isEm) HackerFx.styleProButton(b, "#2563EB", "#1D4ED8", "#38BDF8", 7f, "#FFFFFF")
+            else HackerFx.styleProButton(b, "#091426", "#0D1B2A", "#10B981", 7f, "#00FF9C")
+        }
+        style(wBtnLoginMode1, 0)
+        style(wBtnLoginMode2, 1)
+    }
+
+    private fun injectProControls() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         fun mkSheetBtn(lbl: String, slot: Int) = Button(this).apply {
-            text = lbl; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.btn_green); setPadding(0, 0, 0, 0); isSingleLine = true
-            layoutParams = LinearLayout.LayoutParams(0, d(32), 0.9f).apply { leftMargin = d(5) }
+            text = lbl; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(32), 0.9f).apply { leftMargin = d(4) }
+            HackerFx.styleProButton(this, "#059669", "#047857", "#34D399", 8f, "#FFFFFF")
             setOnClickListener { ToolEngine.slot(slot).sendToSheetManual(this@FloatingToolService) }
         }
+
+        wBtnLoginMode1 = wrapUsernameWithToggle(wEtUsername, 0)
+        wBtnLoginMode2 = wrapUsernameWithToggle(wEtUsername2, 1)
 
         (wBtnCopyCookies.parent as? LinearLayout)?.addView(mkSheetBtn("📊 Sheet", 0))
         (wBtnCopyCookies2.parent as? LinearLayout)?.addView(mkSheetBtn("📊 Sheet", 1))
 
+        val (barView, barAnim) = HackerFx.createNeonBar(this, 2f)
+        motionAnims.add(barAnim)
+        val hdrIdx = panelLayout.indexOfChild(widgetHeader)
+        if (hdrIdx >= 0) panelLayout.addView(barView, hdrIdx + 1)
+
         val inner = wControlContainer.getChildAt(0) as? LinearLayout ?: return
-        val destRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, d(5))
-        }
+        val destRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(5)) }
         wBtnEndBot = Button(this).apply {
-            text = "📤 End:Bot"; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.btn_primary); setPadding(0, 0, 0, 0); isSingleLine = true
+            text = "📤 End:Bot"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
             layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { marginEnd = d(4) }
-            setOnClickListener {
-                SheetManager.setAutoBotEnd(!SheetManager.autoSendBotEnd)
-                syncFromEngine()
-            }
+            setOnClickListener { SheetManager.setAutoBotEnd(!SheetManager.autoSendBotEnd); syncFromEngine() }
         }
         wBtnEndSheet = Button(this).apply {
-            text = "📊 End:Sheet"; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.btn_dark); setPadding(0, 0, 0, 0); isSingleLine = true
-            layoutParams = LinearLayout.LayoutParams(0, d(30), 1f)
+            text = "📊 End:Sheet"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { marginEnd = d(4) }
+            setOnClickListener { SheetManager.setAutoSheet(!SheetManager.autoSendSheet); syncFromEngine() }
+        }
+        val bVaultToggle = Button(this).apply {
+            text = "📜 Vault"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(30), 0.78f)
+            HackerFx.styleProButton(this, "#1E1B4B", "#111827", "#8B5CF6", 8f, "#E9D5FF")
+            setOnClickListener { toggleInlineVault() }
+        }
+        destRow.addView(wBtnEndBot); destRow.addView(wBtnEndSheet); destRow.addView(bVaultToggle)
+        inner.addView(destRow, 1)
+
+        val vaultCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(d(8), d(8), d(8), d(8)); visibility = View.GONE
+        }
+        HackerFx.styleGlassSurface(vaultCard, "#0F172A", "#090E1A", "#8B5CF6", 10f)
+        wVaultCard = vaultCard
+        inner.addView(vaultCard, 2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(6) })
+
+        val quick1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(5)) }
+        quick1.addView(Button(this).apply {
+            text = "👤 Name"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(29), 1f).apply { marginEnd = d(4) }
+            HackerFx.styleProButton(this, "#1E1B2E", "#111827", "#F59E0B", 8f, "#FDE68A")
             setOnClickListener {
-                SheetManager.setAutoSheet(!SheetManager.autoSendSheet)
-                syncFromEngine()
+                val nm = ToolEngine.slot0.savedName
+                if (nm.isNotBlank()) ToolEngine.copyToClipboard("US Name", nm)
+                else ToolEngine.toast("আগে Get Email চাপুন!")
+            }
+        })
+        quick1.addView(Button(this).apply {
+            text = "📋 5-Col"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(29), 1f)
+            HackerFx.styleProButton(this, "#0F2922", "#0B1324", "#10B981", 8f, "#A7F3D0")
+            setOnClickListener { ToolEngine.slot0.copyFiveColumnsNow(this@FloatingToolService) }
+        })
+        inner.addView(quick1, 3)
+
+        val quick2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, d(4), 0, d(4)) }
+        quick2.addView(Button(this).apply {
+            text = "👤 S2 Name"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(29), 1f).apply { marginEnd = d(4) }
+            HackerFx.styleProButton(this, "#1E1B2E", "#111827", "#F59E0B", 8f, "#FDE68A")
+            setOnClickListener {
+                val nm = ToolEngine.slot1.savedName
+                if (nm.isNotBlank()) ToolEngine.copyToClipboard("S2 Name", nm)
+                else ToolEngine.toast("আগে S2 Get Email চাপুন!")
+            }
+        })
+        quick2.addView(Button(this).apply {
+            text = "📋 S2 5-Col"; isAllCaps = false; textSize = 10f; setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(29), 1f)
+            HackerFx.styleProButton(this, "#0F2922", "#0B1324", "#10B981", 8f, "#A7F3D0")
+            setOnClickListener { ToolEngine.slot1.copyFiveColumnsNow(this@FloatingToolService) }
+        })
+        wSlot2Card.addView(quick2)
+    }
+
+    private fun toggleInlineVault() {
+        val card = wVaultCard ?: return
+        if (card.visibility == View.VISIBLE) {
+            card.visibility = View.GONE
+            return
+        }
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        card.removeAllViews()
+        val entries = SessionVault.list(this).take(5)
+        card.addView(TextView(this).apply {
+            text = "📜 Recent Vault (${entries.size})"; textSize = 11.5f
+            setTextColor(Color.parseColor("#E9D5FF")); setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, d(4))
+        })
+        if (entries.isEmpty()) {
+            card.addView(TextView(this).apply { text = "এখনো কোনো অ্যাকাউন্ট জমা হয়নি।"; textSize = 10.5f; setTextColor(Color.parseColor("#94A3B8")) })
+        } else {
+            for (e in entries) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, d(2), 0, d(2)) }
+                row.addView(TextView(this).apply {
+                    text = "[S${e.slot}] ${e.user}"; textSize = 10.5f; setTextColor(Color.parseColor("#00FF9C")); isSingleLine = true
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                fun mini(lbl: String, sHex: String, stHex: String, fn: () -> Unit) = Button(this).apply {
+                    text = lbl; isAllCaps = false; textSize = 9.5f; setPadding(d(4), 0, d(4), 0); isSingleLine = true
+                    layoutParams = LinearLayout.LayoutParams(-2, d(26)).apply { marginEnd = d(3) }
+                    HackerFx.styleProButton(this, sHex, "#0B1221", stHex, 6f, "#FFFFFF")
+                    setOnClickListener { fn() }
+                }
+                row.addView(mini("Key", "#1E293B", "#F59E0B") { if (e.key.isNotBlank()) ToolEngine.copyToClipboard("Key", e.key) })
+                row.addView(mini("5-Col", "#1E1B4B", "#8B5CF6") { ToolEngine.copyToClipboard("5-Col", "${e.user}\t${e.pass}\t${e.key}\t${e.token}\t${e.cookie}") })
+                row.addView(mini("Sheet", "#059669", "#10B981") { SheetManager.sendRow(e.slot - 1, e.user, e.pass, e.key, e.cookie, true) })
+                card.addView(row)
             }
         }
-        destRow.addView(wBtnEndBot); destRow.addView(wBtnEndSheet)
-        inner.addView(destRow, 1)
+        card.visibility = View.VISIBLE
+        HackerFx.popShow(card)
     }
 
     private fun renderCustomButtons() {
@@ -259,15 +409,9 @@ class FloatingToolService : Service() {
                     box.addView(row)
                 }
                 val b = Button(this).apply {
-                    text = cb.label; isAllCaps = false; textSize = 10f; setTextColor(Color.parseColor("#00FF9C"))
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#0B1324"))
-                        setStroke((1 * dp).toInt(), Color.parseColor("#10B981"))
-                        cornerRadius = 7f * dp
-                    }
-                    setPadding(d(4), 0, d(4), 0); isSingleLine = true
+                    text = cb.label; isAllCaps = false; textSize = 10f; setPadding(d(4), 0, d(4), 0); isSingleLine = true
                     layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { if (idx % 2 == 0) marginEnd = d(4) }
-                    HackerFx.attachPressAnim(this)
+                    HackerFx.styleProButton(this, "#0B1324", "#111C33", "#10B981", 8f, "#00FF9C")
                     setOnClickListener { TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) } }
                 }
                 row?.addView(b)
@@ -328,35 +472,42 @@ class FloatingToolService : Service() {
         rehostWebView()
     }
 
+    private fun styleMainTabBtns(controlActive: Boolean) {
+        if (controlActive) {
+            HackerFx.styleProButton(btnWMainControl, "#2563EB", "#4F46E5", "#60A5FA", 8f, "#FFFFFF")
+            HackerFx.styleProButton(btnWMainMonitor, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
+        } else {
+            HackerFx.styleProButton(btnWMainMonitor, "#2563EB", "#4F46E5", "#60A5FA", 8f, "#FFFFFF")
+            HackerFx.styleProButton(btnWMainControl, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
+        }
+    }
+
+    private fun styleSubTabBtns(active: Int) {
+        val subs = listOf(btnWSubLog, btnWSubWeb, btnWSubWeb2)
+        subs.forEachIndexed { idx, b ->
+            if (idx == active) HackerFx.styleProButton(b, "#2563EB", "#4F46E5", "#60A5FA", 8f, "#FFFFFF")
+            else HackerFx.styleProButton(b, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
+        }
+    }
+
     private fun showControlMainTab() {
         isMonitorTab = false; wControlContainer.bringToFront()
-        btnWMainControl.setBackgroundResource(R.drawable.btn_primary); btnWMainControl.setTextColor(Color.WHITE)
-        btnWMainMonitor.setBackgroundResource(R.drawable.btn_dark); btnWMainMonitor.setTextColor(Color.parseColor("#D1D5DB"))
-        rehostWebView()
+        styleMainTabBtns(true); rehostWebView()
     }
 
     private fun showMonitorMainTab() {
         isMonitorTab = true; wMonitorContainer.bringToFront()
-        btnWMainMonitor.setBackgroundResource(R.drawable.btn_primary); btnWMainMonitor.setTextColor(Color.WHITE)
-        btnWMainControl.setBackgroundResource(R.drawable.btn_dark); btnWMainControl.setTextColor(Color.parseColor("#D1D5DB"))
-        showSubLogTab()
+        styleMainTabBtns(false); showSubLogTab()
     }
 
     private fun showSubLogTab() {
         activeWebSlot = -1; wLogScrollView.bringToFront()
-        btnWSubLog.setBackgroundResource(R.drawable.btn_primary); btnWSubLog.setTextColor(Color.WHITE)
-        btnWSubWeb.setBackgroundResource(R.drawable.btn_dark); btnWSubWeb.setTextColor(Color.parseColor("#D1D5DB"))
-        btnWSubWeb2.setBackgroundResource(R.drawable.btn_dark); btnWSubWeb2.setTextColor(Color.parseColor("#D1D5DB"))
-        rehostWebView()
+        styleSubTabBtns(0); rehostWebView()
     }
 
     private fun showSubWebTab(slot: Int) {
         activeWebSlot = slot; rehostWebView(); wWebContainer.bringToFront()
-        btnWSubLog.setBackgroundResource(R.drawable.btn_dark); btnWSubLog.setTextColor(Color.parseColor("#D1D5DB"))
-        btnWSubWeb.setBackgroundResource(if (slot == 0) R.drawable.btn_primary else R.drawable.btn_dark)
-        btnWSubWeb.setTextColor(if (slot == 0) Color.WHITE else Color.parseColor("#D1D5DB"))
-        btnWSubWeb2.setBackgroundResource(if (slot == 1) R.drawable.btn_primary else R.drawable.btn_dark)
-        btnWSubWeb2.setTextColor(if (slot == 1) Color.WHITE else Color.parseColor("#D1D5DB"))
+        styleSubTabBtns(slot + 1)
     }
 
     private fun setupActions() {
@@ -375,6 +526,11 @@ class FloatingToolService : Service() {
         btnWSubWeb.setOnClickListener { showSubWebTab(0) }
         btnWSubWeb2.setOnClickListener { showSubWebTab(1) }
 
+        wTvLog.setOnLongClickListener {
+            ToolEngine.copyToClipboard("Log", wTvLog.text.toString())
+            true
+        }
+
         wBtnTgConnect.setOnClickListener {
             startActivity(Intent(this, TelegramConnectActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); putExtra("tg_index", TgManager.slot1TgIndex)
@@ -387,7 +543,8 @@ class FloatingToolService : Service() {
 
         wBtnGetEmail.setOnClickListener {
             TgManager.runGetEmail(0) { creds ->
-                ToolEngine.slot0.savedEmail = creds.email; ToolEngine.slot0.savedUsername = creds.login; ToolEngine.slot0.savedPassword = creds.password
+                ToolEngine.slot0.savedEmail = creds.email; ToolEngine.slot0.savedUsername = creds.login
+                ToolEngine.slot0.savedPassword = creds.password; ToolEngine.slot0.savedName = creds.name
                 wEtEmail.setText(creds.email); wEtUsername.setText(creds.login); wEtPassword.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
@@ -402,7 +559,8 @@ class FloatingToolService : Service() {
 
         wBtnGetEmail2.setOnClickListener {
             TgManager.runGetEmail(1) { creds ->
-                ToolEngine.slot1.savedEmail = creds.email; ToolEngine.slot1.savedUsername = creds.login; ToolEngine.slot1.savedPassword = creds.password
+                ToolEngine.slot1.savedEmail = creds.email; ToolEngine.slot1.savedUsername = creds.login
+                ToolEngine.slot1.savedPassword = creds.password; ToolEngine.slot1.savedName = creds.name
                 wEtEmail2.setText(creds.email); wEtUsername2.setText(creds.login); wEtPassword2.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
@@ -416,10 +574,25 @@ class FloatingToolService : Service() {
         wBtnCopyCookies2.setOnClickListener { ToolEngine.slot1.extractCookiesNow(); if (ToolEngine.slot1.extractedCookies.isNotEmpty()) ToolEngine.copyToClipboard("S2 Cookies", ToolEngine.slot1.extractedCookies) else ToolEngine.toast("No S2 cookies yet") }
     }
 
+    private fun updateStatusLine() {
+        val t0 = if (ToolEngine.slot0.isRunning && ToolEngine.slot0.runningStartedAtMs > 0L) {
+            " ⏱️${(System.currentTimeMillis() - ToolEngine.slot0.runningStartedAtMs) / 1000L}s"
+        } else ""
+        tvWidgetStatus.text = if (ToolEngine.dualMode) {
+            "S1:${ToolEngine.slot0.statusText}$t0 | S2:${ToolEngine.slot1.statusText}"
+        } else {
+            "Sahad ${ToolEngine.slot0.statusText}$t0"
+        }
+    }
+
     private fun syncFromEngine() {
-        tvWidgetStatus.text = if (ToolEngine.dualMode) "S1:${ToolEngine.slot0.statusText} | S2:${ToolEngine.slot1.statusText}" else "Sahad ${ToolEngine.slot0.statusText}"
+        SessionVault.recordIfCompleted(this, 0)
+        SessionVault.recordIfCompleted(this, 1)
+        updateStatusLine()
+        refreshLoginModeButtons()
         btnWMode.text = if (ToolEngine.dualMode) "2x" else "1x"
-        btnWMode.setBackgroundResource(if (ToolEngine.dualMode) R.drawable.btn_primary else R.drawable.btn_dark)
+        if (ToolEngine.dualMode) HackerFx.styleProButton(btnWMode, "#2563EB", "#1D4ED8", "#38BDF8", 7f)
+        else HackerFx.styleProButton(btnWMode, "#111827", "#0F172A", "#334155", 7f, "#CBD5E1")
         wSlot2Card.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
         btnWSubWeb2.visibility = if (ToolEngine.dualMode) View.VISIBLE else View.GONE
 
@@ -427,18 +600,26 @@ class FloatingToolService : Service() {
         wBtnTgSwitch.text = if (TgManager.isReady(tg1Idx)) "✓TG$tg1Idx" else "TG $tg1Idx"
         val a1 = TgManager.isAutoEnabledForSlot(0)
         wBtnAutoTg.text = if (a1) "🤖 Auto: ON" else "🤖 Auto: OFF"
-        wBtnAutoTg.setBackgroundResource(if (a1) R.drawable.btn_green else R.drawable.btn_dark)
+        if (a1) HackerFx.styleProButton(wBtnAutoTg, "#059669", "#047857", "#10B981", 8f)
+        else HackerFx.styleProButton(wBtnAutoTg, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
 
         val tg2Idx = TgManager.slot2TgIndex
         wBtnS2Tg.text = if (TgManager.isReady(tg2Idx)) "✓TG$tg2Idx" else "TG $tg2Idx"
         val a2 = TgManager.isAutoEnabledForSlot(1)
         wBtnS2AutoTg.text = if (a2) "🤖 Auto: ON" else "🤖 Auto: OFF"
-        wBtnS2AutoTg.setBackgroundResource(if (a2) R.drawable.btn_green else R.drawable.btn_dark)
+        if (a2) HackerFx.styleProButton(wBtnS2AutoTg, "#059669", "#047857", "#10B981", 8f)
+        else HackerFx.styleProButton(wBtnS2AutoTg, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
 
-        wBtnEndBot?.text = if (SheetManager.autoSendBotEnd) "📤 End:Bot ON" else "📤 End:Bot OFF"
-        wBtnEndBot?.setBackgroundResource(if (SheetManager.autoSendBotEnd) R.drawable.btn_primary else R.drawable.btn_dark)
-        wBtnEndSheet?.text = if (SheetManager.autoSendSheet) "📊 End:Sheet ON" else "📊 End:Sheet OFF"
-        wBtnEndSheet?.setBackgroundResource(if (SheetManager.autoSendSheet) R.drawable.btn_green else R.drawable.btn_dark)
+        wBtnEndBot?.let {
+            it.text = if (SheetManager.autoSendBotEnd) "📤 End:Bot ON" else "📤 End:Bot OFF"
+            if (SheetManager.autoSendBotEnd) HackerFx.styleProButton(it, "#2563EB", "#1D4ED8", "#38BDF8", 8f)
+            else HackerFx.styleProButton(it, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
+        }
+        wBtnEndSheet?.let {
+            it.text = if (SheetManager.autoSendSheet) "📊 End:Sheet ON" else "📊 End:Sheet OFF"
+            if (SheetManager.autoSendSheet) HackerFx.styleProButton(it, "#059669", "#047857", "#10B981", 8f)
+            else HackerFx.styleProButton(it, "#111827", "#0F172A", "#334155", 8f, "#CBD5E1")
+        }
 
         val fl = ToolEngine.logBuffer.toString()
         if (fl.length != lastLogLen) {
@@ -456,7 +637,9 @@ class FloatingToolService : Service() {
     }
 
     override fun onDestroy() {
+        timerHandler.removeCallbacks(timerTick)
         ballPulseAnim?.cancel()
+        motionAnims.forEach { it.cancel() }
         isServiceRunning = false
         if (instance === this) instance = null
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
