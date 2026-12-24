@@ -12,12 +12,7 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
-data class ParsedBotCreds(
-    val login: String,
-    val password: String,
-    val email: String,
-    val name: String
-)
+data class ParsedBotCreds(val login: String, val password: String, val email: String)
 
 data class LiveBotButton(
     val text: String,
@@ -293,7 +288,7 @@ class TgSession(val index: Int) {
                     statusText = "OTP verification failed: ${res.message}"
                     notifyState(); return@launch
                 }
-                delay(800)
+                delay(700)
             }
             if (stage == AuthStage.WAIT_PASSWORD) {
                 if (twoFaPass.isEmpty()) {
@@ -320,7 +315,7 @@ class TgSession(val index: Int) {
         }
     }
 
-    private suspend fun refreshChatHistory(chatId: Long, limit: Int = 12) {
+    private suspend fun refreshChatHistory(chatId: Long, limit: Int = 10) {
         val hist = sendTd(TdApi.GetChatHistory().apply {
             this.chatId = chatId; fromMessageId = 0L; offset = 0; this.limit = limit; onlyLocal = false
         })
@@ -374,8 +369,13 @@ class TgSession(val index: Int) {
         })
     }
 
-    private suspend fun clickInlineButtonOnce(m: TdApi.Message, btn: TdApi.InlineKeyboardButton): Boolean {
+    private suspend fun clickInlineButtonOnce(
+        m: TdApi.Message,
+        btn: TdApi.InlineKeyboardButton,
+        forceReclick: Boolean = false
+    ): Boolean {
         val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
+        if (forceReclick) clickedButtonKeys.remove(key)
         if (!clickedButtonKeys.add(key)) return false
         val cb = btn.type as? TdApi.InlineKeyboardButtonTypeCallback ?: return false
         val res = sendTd(TdApi.GetCallbackQueryAnswer().apply {
@@ -405,6 +405,7 @@ class TgSession(val index: Int) {
         minSeq: Long,
         timeoutMs: Long = 20_000,
         allowActiveKeyboard: Boolean = false,
+        forceReclick: Boolean = false,
         onLog: (String) -> Unit
     ): Pair<String, Long> {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -420,9 +421,9 @@ class TgSession(val index: Int) {
                 val btn = listInlineButtons(m).firstOrNull { matchBtnText(it.text, keyword) }
                 if (btn != null) {
                     val key = "${m.chatId}:${m.id}:${btn.text.trim()}"
-                    if (!clickedButtonKeys.contains(key)) {
+                    if (forceReclick || !clickedButtonKeys.contains(key)) {
                         val nextMinSeq = msgSeq + 1
-                        if (clickInlineButtonOnce(m, btn)) {
+                        if (clickInlineButtonOnce(m, btn, forceReclick)) {
                             onLog("🤖 [TG$index] Clicked '${btn.text.trim()}'")
                             return btn.text.trim() to nextMinSeq
                         }
@@ -454,8 +455,8 @@ class TgSession(val index: Int) {
             }
 
             polls++
-            if (polls % 3 == 0) refreshChatHistory(chatId, 10)
-            delay(450)
+            if (polls % 4 == 0) refreshChatHistory(chatId, 10)
+            delay(250)
         }
 
         val latestMsgs = latestBotMessages(chatId).take(3)
@@ -475,18 +476,14 @@ class TgSession(val index: Int) {
         val activeReply = recent.firstOrNull { listReplyButtons(it).isNotEmpty() }
         if (activeReply != null) {
             for (rk in listReplyButtons(activeReply)) {
-                if (seen.add("R:$rk")) {
-                    result.add(LiveBotButton(rk, true, chatId, 0L, null))
-                }
+                if (seen.add("R:$rk")) result.add(LiveBotButton(rk, true, chatId, 0L, null))
             }
         }
         for (m in recent) {
             for (btn in listInlineButtons(m)) {
                 val cb = btn.type as? TdApi.InlineKeyboardButtonTypeCallback ?: continue
                 val k = "I:${m.id}:${btn.text.trim()}"
-                if (seen.add(k)) {
-                    result.add(LiveBotButton(btn.text.trim(), false, m.chatId, m.id, cb.data))
-                }
+                if (seen.add(k)) result.add(LiveBotButton(btn.text.trim(), false, m.chatId, m.id, cb.data))
             }
         }
         val latestTxt = recent.firstOrNull { extractText(it).isNotBlank() }?.let { extractText(it) } ?: "(No recent text)"
@@ -504,20 +501,6 @@ class TgSession(val index: Int) {
                 this.payload = TdApi.CallbackQueryPayloadData().apply { data = btn.callbackData }
             })
         }
-    }
-
-    private fun generateAmericanName(): String {
-        val firsts = listOf(
-            "James", "Michael", "Daniel", "Matthew", "Ethan", "Logan", "Noah", "Lucas", "Mason", "Liam",
-            "Jacob", "Ryan", "Tyler", "Brandon", "Austin", "Caleb", "Nathan", "Dylan", "Owen", "Hunter",
-            "Olivia", "Emma", "Sophia", "Ava", "Mia", "Emily", "Chloe", "Grace", "Hannah", "Madison"
-        )
-        val lasts = listOf(
-            "Carter", "Bennett", "Parker", "Cooper", "Morgan", "Reed", "Evans", "Collins", "Brooks", "Foster",
-            "Miller", "Davis", "Wilson", "Taylor", "Anderson", "Thomas", "Jackson", "White", "Harris", "Martin",
-            "Walker", "Young", "Allen", "King", "Wright", "Scott", "Torres", "Hill", "Adams", "Baker"
-        )
-        return "${firsts.random()} ${lasts.random()}"
     }
 
     suspend fun runGetEmailFlow(onLog: (String) -> Unit): ParsedBotCreds = withContext(Dispatchers.IO) {
@@ -542,7 +525,7 @@ class TgSession(val index: Int) {
             lastClickedText = res.first
             seqBeforeLastClick = res.second
             currentMinSeq = res.second
-            delay(300)
+            delay(150)
         }
 
         val deadline = System.currentTimeMillis() + 25_000
@@ -557,14 +540,12 @@ class TgSession(val index: Int) {
                 val pass = Regex("(?im)^\\s*Password\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 val email = Regex("(?im)^\\s*Email\\s*:\\s*(\\S+)").find(txt)?.groupValues?.get(1)
                 if (!login.isNullOrBlank() && !pass.isNullOrBlank() && !email.isNullOrBlank()) {
-                    val botName = Regex("(?im)^\\s*Name\\s*:\\s*(.+)$").find(txt)?.groupValues?.get(1)?.trim()
-                    val finalName = if (!botName.isNullOrBlank()) botName else generateAmericanName()
-                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim(), finalName)
+                    return@withContext ParsedBotCreds(login.trim(), pass.trim(), email.trim())
                 }
             }
             polls++
-            if (polls % 3 == 0) refreshChatHistory(chatId, 8)
-            delay(450)
+            if (polls % 4 == 0) refreshChatHistory(chatId, 8)
+            delay(250)
         }
         error("Account credentials message timeout")
     }
@@ -585,6 +566,7 @@ class TgSession(val index: Int) {
     private suspend fun executeCodeStepsAndRead6Digit(
         steps: List<String>,
         timeoutMs: Long,
+        forceReclick: Boolean = false,
         onLog: (String) -> Unit
     ): String {
         val chatId = ensureBotChat()
@@ -602,11 +584,12 @@ class TgSession(val index: Int) {
                 minSeq = if (idx == 0) 0L else currentMinSeq,
                 timeoutMs = 20_000,
                 allowActiveKeyboard = (idx == 0),
+                forceReclick = forceReclick,
                 onLog = onLog
             )
             seqBeforeLast = res.second
             currentMinSeq = res.second
-            delay(300)
+            delay(150)
         }
 
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -628,15 +611,15 @@ class TgSession(val index: Int) {
                 if (code != null) return code
             }
             polls++
-            if (polls % 3 == 0) refreshChatHistory(chatId, 8)
-            delay(450)
+            if (polls % 4 == 0) refreshChatHistory(chatId, 8)
+            delay(250)
         }
         error("6-digit code timeout")
     }
 
     suspend fun runCustomFlow(steps: List<String>, readsCode: Boolean, onLog: (String) -> Unit): String? = withContext(Dispatchers.IO) {
         if (readsCode) {
-            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, onLog)
+            return@withContext executeCodeStepsAndRead6Digit(steps, 30_000, false, onLog)
         }
         val chatId = ensureBotChat()
         var currentMinSeq = 0L
@@ -650,17 +633,17 @@ class TgSession(val index: Int) {
                 onLog = onLog
             )
             currentMinSeq = res.second
-            delay(300)
+            delay(150)
         }
         null
     }
 
     suspend fun runGetCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, onLog)
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotCodeSteps(), 30_000, false, onLog)
     }
 
-    suspend fun runGetExtraEmailCodeFlow(onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
-        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, onLog)
+    suspend fun runGetExtraEmailCodeFlow(forceReclick: Boolean = false, onLog: (String) -> Unit): String = withContext(Dispatchers.IO) {
+        executeCodeStepsAndRead6Digit(BotFlowStore.snapshotExtraSteps(), 45_000, forceReclick, onLog)
     }
 
     suspend fun send2faKeyOnce(key: String, onLog: (String) -> Unit) = withContext(Dispatchers.IO) {
@@ -691,7 +674,7 @@ class TgSession(val index: Int) {
                 t.contains(promptKw) || t.contains("🍪") || (t.contains("send") && t.contains("cookie"))
             }
             if (found) { promptSeen = true; break }
-            delay(550)
+            delay(400)
         }
         if (!promptSeen) onLog("⚠️ [TG$index] Cookie prompt wait timeout, sending anyway...")
 

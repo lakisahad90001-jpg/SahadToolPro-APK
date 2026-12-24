@@ -28,8 +28,6 @@ object TgManager {
         private set
     var autoTgSlot2 = false
         private set
-    var lastGeneratedName = ""
-        private set
 
     fun init(ctx: Context) {
         if (!::appCtx.isInitialized) appCtx = ctx.applicationContext
@@ -42,6 +40,7 @@ object TgManager {
             autoTgSlot2 = p.getBoolean("auto_1", false)
             ToolEngine.dualMode = p.getBoolean("dual_mode", false)
         }
+        SheetManager.init(appCtx)
         tg1.init(appCtx)
         tg2.init(appCtx)
     }
@@ -89,16 +88,12 @@ object TgManager {
             try {
                 s.resetTaskGuards()
                 val creds = s.runGetEmailFlow { ToolEngine.appendLog(it) }
-                lastGeneratedName = creds.name
-                copyClip("Email", creds.email)
-                delay(120)
-                copyClip("Password", creds.password)
-                delay(120)
                 copyClip("Login", creds.login)
-                delay(120)
-                copyClip("Name", creds.name)
-                ToolEngine.appendLog("🇺🇸 [S${slot + 1}] Name: ${creds.name}")
-                ToolEngine.appendLog("📋 [S${slot + 1}] Copied Email/Pass/Login/Name & filled boxes!")
+                delay(100)
+                copyClip("Password", creds.password)
+                delay(100)
+                copyClip("Email", creds.email)
+                ToolEngine.appendLog("📋 [S${slot + 1}] Auto-filled & copied Login/Pass/Email!")
                 onCreds(creds)
             } catch (e: CancellationException) {
                 throw e
@@ -159,13 +154,13 @@ object TgManager {
         }
     }
 
-    fun runGetExtraEmailCode(slot: Int, onCode: (String) -> Unit) {
+    fun runGetExtraEmailCode(slot: Int, forceReclick: Boolean = false, onCode: (String) -> Unit) {
         val tgIdx = tgIndexForSlot(slot)
         val s = session(tgIdx)
         if (s.stage != TgSession.AuthStage.READY) return
         scope.launch {
             try {
-                val code = s.runGetExtraEmailCodeFlow { ToolEngine.appendLog(it) }
+                val code = s.runGetExtraEmailCodeFlow(forceReclick) { ToolEngine.appendLog(it) }
                 copyClip("Extra Email Code", code)
                 ToolEngine.appendLog("📩 [S${slot + 1}] Extra 2FA Email Code: $code")
                 onCode(code)
@@ -173,32 +168,6 @@ object TgManager {
                 throw e
             } catch (e: Exception) {
                 ToolEngine.appendLog("❌ [TG$tgIdx] Extra Email Code: ${e.message}")
-            }
-        }
-    }
-
-    fun send2faKey(slot: Int, key: String) {
-        val tgIdx = tgIndexForSlot(slot)
-        val s = session(tgIdx)
-        if (s.stage != TgSession.AuthStage.READY) return
-        scope.launch {
-            try {
-                s.send2faKeyOnce(key) { ToolEngine.appendLog(it) }
-            } catch (e: Exception) {
-                ToolEngine.appendLog("❌ [TG$tgIdx] Send Key: ${e.message}")
-            }
-        }
-    }
-
-    fun sendCookiesAndRegister(slot: Int, cookies: String) {
-        val tgIdx = tgIndexForSlot(slot)
-        val s = session(tgIdx)
-        if (s.stage != TgSession.AuthStage.READY) return
-        scope.launch {
-            try {
-                s.waitCookiePromptSendAndRegister(cookies) { ToolEngine.appendLog(it) }
-            } catch (e: Exception) {
-                ToolEngine.appendLog("❌ [TG$tgIdx] Cookie/Reg: ${e.message}")
             }
         }
     }
@@ -211,7 +180,7 @@ object TgManager {
             try {
                 if (key.isNotBlank()) {
                     s.send2faKeyOnce(key) { ToolEngine.appendLog(it) }
-                    delay(800)
+                    delay(650)
                 }
                 if (cookies.isNotBlank()) {
                     s.waitCookiePromptSendAndRegister(cookies) { ToolEngine.appendLog(it) }

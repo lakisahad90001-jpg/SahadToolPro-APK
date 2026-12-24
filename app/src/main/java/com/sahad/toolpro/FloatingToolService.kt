@@ -88,6 +88,8 @@ class FloatingToolService : Service() {
     private lateinit var wBtnCopyKey2: Button
     private lateinit var wBtnCopyCookies2: Button
 
+    private var wBtnEndBot: Button? = null
+    private var wBtnEndSheet: Button? = null
     private var wCustomBox1: LinearLayout? = null
     private var wCustomBox2: LinearLayout? = null
     private var ballPulseAnim: ObjectAnimator? = null
@@ -107,6 +109,7 @@ class FloatingToolService : Service() {
         isServiceRunning = true
         instance = this
         TgManager.init(this)
+        SheetManager.init(this)
         BotFlowStore.init(this)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SahadTool::BgLock").apply {
@@ -121,7 +124,7 @@ class FloatingToolService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 260 }
 
-        bindViews(); setupDrag(); setupActions()
+        bindViews(); injectSheetControls(); setupDrag(); setupActions()
         ivFloatingBall.setImageResource(R.drawable.ic_hacker_mask)
         ballPulseAnim = HackerFx.pulseGlow(ivFloatingBall, 0.85f, 1.06f, 1800L)
         HackerFx.applyPressAnimToButtons(panelLayout)
@@ -199,6 +202,46 @@ class FloatingToolService : Service() {
         wSlot2Card.addView(wCustomBox2)
     }
 
+    private fun injectSheetControls() {
+        val dp = resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        fun mkSheetBtn(lbl: String, slot: Int) = Button(this).apply {
+            text = lbl; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.btn_green); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(32), 0.9f).apply { leftMargin = d(5) }
+            setOnClickListener { ToolEngine.slot(slot).sendToSheetManual(this@FloatingToolService) }
+        }
+
+        (wBtnCopyCookies.parent as? LinearLayout)?.addView(mkSheetBtn("📊 Sheet", 0))
+        (wBtnCopyCookies2.parent as? LinearLayout)?.addView(mkSheetBtn("📊 Sheet", 1))
+
+        val inner = wControlContainer.getChildAt(0) as? LinearLayout ?: return
+        val destRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, d(5))
+        }
+        wBtnEndBot = Button(this).apply {
+            text = "📤 End:Bot"; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.btn_primary); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { marginEnd = d(4) }
+            setOnClickListener {
+                SheetManager.setAutoBotEnd(!SheetManager.autoSendBotEnd)
+                syncFromEngine()
+            }
+        }
+        wBtnEndSheet = Button(this).apply {
+            text = "📊 End:Sheet"; isAllCaps = false; textSize = 10f; setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.btn_dark); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(30), 1f)
+            setOnClickListener {
+                SheetManager.setAutoSheet(!SheetManager.autoSendSheet)
+                syncFromEngine()
+            }
+        }
+        destRow.addView(wBtnEndBot); destRow.addView(wBtnEndSheet)
+        inner.addView(destRow, 1)
+    }
+
     private fun renderCustomButtons() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
@@ -207,18 +250,12 @@ class FloatingToolService : Service() {
         fun populate(box: LinearLayout?, slotIdx: Int, otpTarget: EditText) {
             box ?: return
             box.removeAllViews()
-            if (list.isEmpty()) {
-                box.visibility = View.GONE
-                return
-            }
+            if (list.isEmpty()) { box.visibility = View.GONE; return }
             box.visibility = View.VISIBLE
             var row: LinearLayout? = null
             list.forEachIndexed { idx, cb ->
                 if (idx % 2 == 0) {
-                    row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, d(3), 0, d(3))
-                    }
+                    row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, d(3), 0, d(3)) }
                     box.addView(row)
                 }
                 val b = Button(this).apply {
@@ -229,13 +266,9 @@ class FloatingToolService : Service() {
                         cornerRadius = 7f * dp
                     }
                     setPadding(d(4), 0, d(4), 0); isSingleLine = true
-                    layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply {
-                        if (idx % 2 == 0) marginEnd = d(4)
-                    }
+                    layoutParams = LinearLayout.LayoutParams(0, d(30), 1f).apply { if (idx % 2 == 0) marginEnd = d(4) }
                     HackerFx.attachPressAnim(this)
-                    setOnClickListener {
-                        TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) }
-                    }
+                    setOnClickListener { TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) } }
                 }
                 row?.addView(b)
             }
@@ -296,24 +329,21 @@ class FloatingToolService : Service() {
     }
 
     private fun showControlMainTab() {
-        isMonitorTab = false
-        wControlContainer.bringToFront()
+        isMonitorTab = false; wControlContainer.bringToFront()
         btnWMainControl.setBackgroundResource(R.drawable.btn_primary); btnWMainControl.setTextColor(Color.WHITE)
         btnWMainMonitor.setBackgroundResource(R.drawable.btn_dark); btnWMainMonitor.setTextColor(Color.parseColor("#D1D5DB"))
         rehostWebView()
     }
 
     private fun showMonitorMainTab() {
-        isMonitorTab = true
-        wMonitorContainer.bringToFront()
+        isMonitorTab = true; wMonitorContainer.bringToFront()
         btnWMainMonitor.setBackgroundResource(R.drawable.btn_primary); btnWMainMonitor.setTextColor(Color.WHITE)
         btnWMainControl.setBackgroundResource(R.drawable.btn_dark); btnWMainControl.setTextColor(Color.parseColor("#D1D5DB"))
         showSubLogTab()
     }
 
     private fun showSubLogTab() {
-        activeWebSlot = -1
-        wLogScrollView.bringToFront()
+        activeWebSlot = -1; wLogScrollView.bringToFront()
         btnWSubLog.setBackgroundResource(R.drawable.btn_primary); btnWSubLog.setTextColor(Color.WHITE)
         btnWSubWeb.setBackgroundResource(R.drawable.btn_dark); btnWSubWeb.setTextColor(Color.parseColor("#D1D5DB"))
         btnWSubWeb2.setBackgroundResource(R.drawable.btn_dark); btnWSubWeb2.setTextColor(Color.parseColor("#D1D5DB"))
@@ -321,9 +351,7 @@ class FloatingToolService : Service() {
     }
 
     private fun showSubWebTab(slot: Int) {
-        activeWebSlot = slot
-        rehostWebView()
-        wWebContainer.bringToFront()
+        activeWebSlot = slot; rehostWebView(); wWebContainer.bringToFront()
         btnWSubLog.setBackgroundResource(R.drawable.btn_dark); btnWSubLog.setTextColor(Color.parseColor("#D1D5DB"))
         btnWSubWeb.setBackgroundResource(if (slot == 0) R.drawable.btn_primary else R.drawable.btn_dark)
         btnWSubWeb.setTextColor(if (slot == 0) Color.WHITE else Color.parseColor("#D1D5DB"))
@@ -339,8 +367,7 @@ class FloatingToolService : Service() {
             TgManager.saveDualMode(ToolEngine.dualMode)
             if (ToolEngine.dualMode) ToolEngine.slot1.ensureWebView(this)
             else if (activeWebSlot == 1) showSubLogTab()
-            rehostWebView()
-            ToolEngine.notifyListenersPublic()
+            rehostWebView(); ToolEngine.notifyListenersPublic()
         }
         btnWMainMonitor.setOnClickListener { showMonitorMainTab() }
         btnWMainControl.setOnClickListener { showControlMainTab() }
@@ -350,39 +377,22 @@ class FloatingToolService : Service() {
 
         wBtnTgConnect.setOnClickListener {
             startActivity(Intent(this, TelegramConnectActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra("tg_index", TgManager.slot1TgIndex)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); putExtra("tg_index", TgManager.slot1TgIndex)
             })
         }
-        wBtnTgSwitch.setOnClickListener {
-            TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1
-            syncFromEngine()
-        }
-        wBtnAutoTg.setOnClickListener {
-            TgManager.setAutoForSlot(0, !TgManager.isAutoEnabledForSlot(0))
-            syncFromEngine()
-        }
-        wBtnS2Tg.setOnClickListener {
-            TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1
-            syncFromEngine()
-        }
-        wBtnS2AutoTg.setOnClickListener {
-            TgManager.setAutoForSlot(1, !TgManager.isAutoEnabledForSlot(1))
-            syncFromEngine()
-        }
+        wBtnTgSwitch.setOnClickListener { TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1; syncFromEngine() }
+        wBtnAutoTg.setOnClickListener { TgManager.setAutoForSlot(0, !TgManager.isAutoEnabledForSlot(0)); syncFromEngine() }
+        wBtnS2Tg.setOnClickListener { TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1; syncFromEngine() }
+        wBtnS2AutoTg.setOnClickListener { TgManager.setAutoForSlot(1, !TgManager.isAutoEnabledForSlot(1)); syncFromEngine() }
 
         wBtnGetEmail.setOnClickListener {
             TgManager.runGetEmail(0) { creds ->
-                ToolEngine.slot0.savedEmail = creds.email
-                ToolEngine.slot0.savedUsername = creds.login
-                ToolEngine.slot0.savedPassword = creds.password
+                ToolEngine.slot0.savedEmail = creds.email; ToolEngine.slot0.savedUsername = creds.login; ToolEngine.slot0.savedPassword = creds.password
                 wEtEmail.setText(creds.email); wEtUsername.setText(creds.login); wEtPassword.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
         }
-        wBtnGetCode.setOnClickListener {
-            TgManager.runGetCode(0) { code -> wEtCode.setText(code) }
-        }
+        wBtnGetCode.setOnClickListener { TgManager.runGetCode(0) { code -> wEtCode.setText(code) } }
         wBtnStart.setOnClickListener { ToolEngine.slot0.startLogin(this, wEtEmail.text.toString(), wEtUsername.text.toString(), wEtPassword.text.toString()) }
         wBtnStop.setOnClickListener { ToolEngine.slot0.stopByUser() }
         wBtnReset.setOnClickListener { ToolEngine.slot0.resetSession(this); wEtCode.setText("") }
@@ -392,16 +402,12 @@ class FloatingToolService : Service() {
 
         wBtnGetEmail2.setOnClickListener {
             TgManager.runGetEmail(1) { creds ->
-                ToolEngine.slot1.savedEmail = creds.email
-                ToolEngine.slot1.savedUsername = creds.login
-                ToolEngine.slot1.savedPassword = creds.password
+                ToolEngine.slot1.savedEmail = creds.email; ToolEngine.slot1.savedUsername = creds.login; ToolEngine.slot1.savedPassword = creds.password
                 wEtEmail2.setText(creds.email); wEtUsername2.setText(creds.login); wEtPassword2.setText(creds.password)
                 ToolEngine.notifyListenersPublic()
             }
         }
-        wBtnGetCode2.setOnClickListener {
-            TgManager.runGetCode(1) { code -> wEtCode2.setText(code) }
-        }
+        wBtnGetCode2.setOnClickListener { TgManager.runGetCode(1) { code -> wEtCode2.setText(code) } }
         wBtnStart2.setOnClickListener { ToolEngine.slot1.startLogin(this, wEtEmail2.text.toString(), wEtUsername2.text.toString(), wEtPassword2.text.toString()) }
         wBtnStop2.setOnClickListener { ToolEngine.slot1.stopByUser() }
         wBtnReset2.setOnClickListener { ToolEngine.slot1.resetSession(this); wEtCode2.setText("") }
@@ -428,6 +434,11 @@ class FloatingToolService : Service() {
         val a2 = TgManager.isAutoEnabledForSlot(1)
         wBtnS2AutoTg.text = if (a2) "🤖 Auto: ON" else "🤖 Auto: OFF"
         wBtnS2AutoTg.setBackgroundResource(if (a2) R.drawable.btn_green else R.drawable.btn_dark)
+
+        wBtnEndBot?.text = if (SheetManager.autoSendBotEnd) "📤 End:Bot ON" else "📤 End:Bot OFF"
+        wBtnEndBot?.setBackgroundResource(if (SheetManager.autoSendBotEnd) R.drawable.btn_primary else R.drawable.btn_dark)
+        wBtnEndSheet?.text = if (SheetManager.autoSendSheet) "📊 End:Sheet ON" else "📊 End:Sheet OFF"
+        wBtnEndSheet?.setBackgroundResource(if (SheetManager.autoSendSheet) R.drawable.btn_green else R.drawable.btn_dark)
 
         val fl = ToolEngine.logBuffer.toString()
         if (fl.length != lastLogLen) {

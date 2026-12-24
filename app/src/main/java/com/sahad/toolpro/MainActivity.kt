@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
         TgManager.init(this)
+        SheetManager.init(this)
         BotFlowStore.init(this)
         bindViews(); buildWebTabUi(); injectHackerHeaderAndCleanButtons(); applyHeaderGradient(); setupListeners()
         ToolEngine.onLaunchFileChooser = { i -> try { fileChooserLauncher.launch(i) } catch (_: Exception) { ToolEngine.pendingFileCallback?.onReceiveValue(null); ToolEngine.pendingFileCallback = null } }
@@ -174,23 +175,19 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         fun mkBtn(lbl: String, w: Float, bg: Int, clr: String): Button = Button(this).apply {
-            text = lbl; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor(clr))
+            text = lbl; isAllCaps = false; textSize = 10.5f; setTextColor(Color.parseColor(clr))
             setBackgroundResource(bg); setPadding(0, 0, 0, 0); isSingleLine = true
-            layoutParams = LinearLayout.LayoutParams(0, d(36), w).apply { marginEnd = d(5) }
+            layoutParams = LinearLayout.LayoutParams(0, d(36), w).apply { marginEnd = d(4) }
         }
 
-        // হ্যাকার মাস্ক আইকন হেডারের পাশে যুক্ত করা
         val hParent = tvHeader.parent as? ViewGroup
         if (hParent is LinearLayout) {
-            val ivMask = ImageView(this).apply {
-                setImageResource(R.drawable.ic_hacker_mask)
-            }
+            val ivMask = ImageView(this).apply { setImageResource(R.drawable.ic_hacker_mask) }
             val idx = hParent.indexOfChild(tvHeader).coerceAtLeast(0)
             hParent.addView(ivMask, idx, LinearLayout.LayoutParams(d(26), d(26)).apply { marginEnd = d(6) })
             HackerFx.pulseGlow(ivMask, 0.78f, 1.09f, 1500L)
         }
 
-        // ওপরে Settings আইকন (⚙️) যুক্ত করা — এর ভেতরে TG, Mode, Cmds, Auto থাকবে
         val btnSet = Button(this).apply {
             text = "⚙️"; isAllCaps = false; textSize = 14f; setTextColor(Color.parseColor("#00FF9C"))
             background = boxBg("#0B1324", "#00FF9C", 8f); setPadding(0, 0, 0, 0)
@@ -203,16 +200,15 @@ class MainActivity : AppCompatActivity() {
             flParent.addView(btnSet, idx, LinearLayout.LayoutParams(d(36), d(34)).apply { marginEnd = d(6) })
         }
 
-        // ট্যাবের নিচে শুধুই কাজের বাটন থাকবে (Get Email, Get Code + Custom Buttons)
         val container = findVerticalToolContainer() ?: return
         val s1BotRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, d(6))
         }
         if (flParent !is LinearLayout) {
-            s1BotRow.addView(btnSet.apply { layoutParams = LinearLayout.LayoutParams(d(38), d(36)).apply { marginEnd = d(5) } })
+            s1BotRow.addView(btnSet.apply { layoutParams = LinearLayout.LayoutParams(d(36), d(36)).apply { marginEnd = d(4) } })
         }
-        val bS1Email = mkBtn("📧 Get Email", 1.1f, R.drawable.btn_green, "#FFFFFF").apply {
+        val bS1Email = mkBtn("📧 Email", 1f, R.drawable.btn_green, "#FFFFFF").apply {
             setOnClickListener {
                 TgManager.runGetEmail(0) { creds ->
                     ToolEngine.slot0.savedEmail = creds.email
@@ -222,18 +218,22 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val bS1Code = mkBtn("🔢 Get Code", 1.1f, R.drawable.btn_primary, "#FFFFFF").apply {
-            setOnClickListener {
-                TgManager.runGetCode(0) { code -> etVerifCode.setText(code) }
-            }
+        val bS1Code = mkBtn("🔢 Code", 1f, R.drawable.btn_primary, "#FFFFFF").apply {
+            setOnClickListener { TgManager.runGetCode(0) { code -> etVerifCode.setText(code) } }
+        }
+        val bS1Sheet = Button(this).apply {
+            text = "📊 Sheet"; isAllCaps = false; textSize = 10.5f; setTextColor(Color.WHITE)
+            background = boxBg("#047857", "#10B981", 8f); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(36), 0.95f).apply { marginEnd = d(4) }
+            setOnClickListener { ToolEngine.slot0.sendToSheetManual(this@MainActivity) }
         }
         val bAddQuick = Button(this).apply {
             text = "➕"; isAllCaps = false; textSize = 13f; setTextColor(Color.parseColor("#00FF9C"))
             background = boxBg("#0B1324", "#334155", 8f); setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(d(38), d(36))
+            layoutParams = LinearLayout.LayoutParams(d(36), d(36))
             setOnClickListener { openQuickAddButtonDialog() }
         }
-        s1BotRow.addView(bS1Email); s1BotRow.addView(bS1Code); s1BotRow.addView(bAddQuick)
+        s1BotRow.addView(bS1Email); s1BotRow.addView(bS1Code); s1BotRow.addView(bS1Sheet); s1BotRow.addView(bAddQuick)
 
         val custom1 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, d(6)) }
         s1CustomBox = custom1
@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(s1BotRow, 0)
         container.addView(custom1, 1)
 
-        // Slot 2 Card (2x Mode অন করলে দেখাবে)
+        // Slot 2 Card (2x Mode)
         fun mkInput(hint: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
             this.hint = hint; inputType = type; textSize = 12f
             setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#6B7280"))
@@ -306,12 +306,17 @@ class MainActivity : AppCompatActivity() {
         s2.addView(s2OtpRow)
 
         val s2CopyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        s2CopyRow.addView(mkBtn("🔑 S2 Key", 1f, R.drawable.btn_dark, "#FDE68A").apply {
+        s2CopyRow.addView(mkBtn("🔑 Key", 1f, R.drawable.btn_dark, "#FDE68A").apply {
             setOnClickListener { if (ToolEngine.slot1.extractedKey.isNotEmpty()) ToolEngine.copyToClipboard("S2 2FA Key", ToolEngine.slot1.extractedKey) else Toast.makeText(this@MainActivity, "No S2 Key", Toast.LENGTH_SHORT).show() }
         })
-        s2CopyRow.addView(mkBtn("🍪 S2 Cookie", 1f, R.drawable.btn_dark, "#A7F3D0").apply {
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+        s2CopyRow.addView(mkBtn("🍪 Cookie", 1f, R.drawable.btn_dark, "#A7F3D0").apply {
             setOnClickListener { ToolEngine.slot1.extractCookiesNow(); if (ToolEngine.slot1.extractedCookies.isNotEmpty()) ToolEngine.copyToClipboard("S2 Cookies", ToolEngine.slot1.extractedCookies) else Toast.makeText(this@MainActivity, "No S2 cookies", Toast.LENGTH_SHORT).show() }
+        })
+        s2CopyRow.addView(Button(this).apply {
+            text = "📊 Sheet"; isAllCaps = false; textSize = 10.5f; setTextColor(Color.WHITE)
+            background = boxBg("#047857", "#10B981", 8f); setPadding(0, 0, 0, 0); isSingleLine = true
+            layoutParams = LinearLayout.LayoutParams(0, d(36), 1f)
+            setOnClickListener { ToolEngine.slot1.sendToSheetManual(this@MainActivity) }
         })
         s2.addView(s2CopyRow)
 
@@ -327,36 +332,24 @@ class MainActivity : AppCompatActivity() {
         fun populate(box: LinearLayout?, slotIdx: Int, otpTarget: EditText) {
             box ?: return
             box.removeAllViews()
-            if (list.isEmpty()) {
-                box.visibility = View.GONE
-                return
-            }
+            if (list.isEmpty()) { box.visibility = View.GONE; return }
             box.visibility = View.VISIBLE
             var row: LinearLayout? = null
             list.forEachIndexed { idx, cb ->
                 if (idx % 2 == 0) {
-                    row = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        setPadding(0, 0, 0, d(5))
-                    }
+                    row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(5)) }
                     box.addView(row)
                 }
                 val b = Button(this).apply {
                     text = cb.label; isAllCaps = false; textSize = 11f; setTextColor(Color.parseColor("#00FF9C"))
                     background = boxBg("#0B1324", "#10B981", 8f); setPadding(d(6), 0, d(6), 0); isSingleLine = true
-                    layoutParams = LinearLayout.LayoutParams(0, d(34), 1f).apply {
-                        if (idx % 2 == 0) marginEnd = d(5)
-                    }
+                    layoutParams = LinearLayout.LayoutParams(0, d(34), 1f).apply { if (idx % 2 == 0) marginEnd = d(5) }
                     HackerFx.attachPressAnim(this)
-                    setOnClickListener {
-                        TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) }
-                    }
+                    setOnClickListener { TgManager.runCustomButton(slotIdx, cb) { code -> otpTarget.setText(code) } }
                 }
                 row?.addView(b)
             }
-            if (list.size % 2 == 1) {
-                row?.addView(View(this), LinearLayout.LayoutParams(0, d(34), 1f))
-            }
+            if (list.size % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, d(34), 1f))
         }
 
         populate(s1CustomBox, 0, etVerifCode)
@@ -367,14 +360,12 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = boxBg("#0B1221", "#00FF9C", 12f)
+            orientation = LinearLayout.VERTICAL; background = boxBg("#0B1221", "#00FF9C", 12f)
             setPadding(d(14), d(14), d(14), d(14))
         }
         box.addView(TextView(this).apply {
-            text = "➕ Add Custom Button"
-            textSize = 15f; setTextColor(Color.parseColor("#00FF9C")); setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, d(8))
+            text = "➕ Add Custom Button"; textSize = 15f; setTextColor(Color.parseColor("#00FF9C"))
+            setTypeface(null, Typeface.BOLD); setPadding(0, 0, 0, d(8))
         })
         fun mkIn(h: String) = EditText(this).apply {
             hint = h; textSize = 12.5f; setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#64748B"))
@@ -426,25 +417,25 @@ class MainActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = boxBg("#090F1D", "#00FF9C", 14f)
+            orientation = LinearLayout.VERTICAL; background = boxBg("#090F1D", "#00FF9C", 14f)
             setPadding(d(14), d(14), d(14), d(14))
         }
 
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, d(10)) }
         head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_hacker_mask) }, LinearLayout.LayoutParams(d(28), d(28)).apply { marginEnd = d(8) })
         head.addView(TextView(this).apply {
-            text = "SYSTEM CONTROL & TG"; textSize = 14f; setTextColor(Color.parseColor("#00FF9C")); setTypeface(null, Typeface.BOLD)
+            text = "SYSTEM, TG & GOOGLE SHEET"; textSize = 13.5f; setTextColor(Color.parseColor("#00FF9C")); setTypeface(null, Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         box.addView(head)
 
-        val dlg = AlertDialog.Builder(this).setView(box).create()
+        val scroll = ScrollView(this).apply { addView(box) }
+        val dlg = AlertDialog.Builder(this).setView(scroll).create()
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
 
         fun optBtn(lbl: String, fill: String, stroke: String, txtClr: String = "#FFFFFF", onClick: (Button) -> Unit): Button =
             Button(this).apply {
-                text = lbl; isAllCaps = false; textSize = 12f; setTextColor(Color.parseColor(txtClr))
-                setTypeface(null, Typeface.BOLD); background = boxBg(fill, stroke, 9f)
+                text = lbl; isAllCaps = false; textSize = 11.5f; setTextColor(Color.parseColor(txtClr))
+                setTypeface(null, Typeface.BOLD); background = boxBg(fill, stroke, 9f); setPadding(0, 0, 0, 0)
                 setOnClickListener { onClick(this) }
             }
 
@@ -475,15 +466,15 @@ class MainActivity : AppCompatActivity() {
 
         box.addView(optBtn("➕ Add Custom Button", "#0F172A", "#00FF9C", "#00FF9C") {
             dlg.dismiss(); openQuickAddButtonDialog()
-        }, LinearLayout.LayoutParams(-1, d(38)).apply { bottomMargin = d(8) })
+        }, LinearLayout.LayoutParams(-1, d(36)).apply { bottomMargin = d(8) })
 
-        // Slot 1 TG + Auto Bot
+        // Auto OTP toggles (Email Code from TG)
         val s1Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(6)) }
         s1Row.addView(optBtn("S1 TG: ${if (TgManager.isReady(TgManager.slot1TgIndex)) "✓" else ""}TG${TgManager.slot1TgIndex}", "#1E293B", "#38BDF8", "#38BDF8") { b ->
             TgManager.slot1TgIndex = if (TgManager.slot1TgIndex == 1) 2 else 1
             b.text = "S1 TG: ${if (TgManager.isReady(TgManager.slot1TgIndex)) "✓" else ""}TG${TgManager.slot1TgIndex}"
             syncFromEngine()
-        }, LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) })
+        }, LinearLayout.LayoutParams(0, d(36), 1f).apply { marginEnd = d(6) })
         val a1 = TgManager.isAutoEnabledForSlot(0)
         s1Row.addView(optBtn(if (a1) "🤖 S1 Auto: ON" else "🤖 S1 Auto: OFF", if (a1) "#059669" else "#1E293B", "#10B981") { b ->
             val nv = !TgManager.isAutoEnabledForSlot(0)
@@ -491,16 +482,15 @@ class MainActivity : AppCompatActivity() {
             b.text = if (nv) "🤖 S1 Auto: ON" else "🤖 S1 Auto: OFF"
             b.background = boxBg(if (nv) "#059669" else "#1E293B", "#10B981", 9f)
             syncFromEngine()
-        }, LinearLayout.LayoutParams(0, d(38), 1.3f))
+        }, LinearLayout.LayoutParams(0, d(36), 1.3f))
         box.addView(s1Row)
 
-        // Slot 2 TG + Auto Bot
         val s2Row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(10)) }
         s2Row.addView(optBtn("S2 TG: ${if (TgManager.isReady(TgManager.slot2TgIndex)) "✓" else ""}TG${TgManager.slot2TgIndex}", "#1E293B", "#38BDF8", "#38BDF8") { b ->
             TgManager.slot2TgIndex = if (TgManager.slot2TgIndex == 1) 2 else 1
             b.text = "S2 TG: ${if (TgManager.isReady(TgManager.slot2TgIndex)) "✓" else ""}TG${TgManager.slot2TgIndex}"
             syncFromEngine()
-        }, LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) })
+        }, LinearLayout.LayoutParams(0, d(36), 1f).apply { marginEnd = d(6) })
         val a2 = TgManager.isAutoEnabledForSlot(1)
         s2Row.addView(optBtn(if (a2) "🤖 S2 Auto: ON" else "🤖 S2 Auto: OFF", if (a2) "#059669" else "#1E293B", "#10B981") { b ->
             val nv = !TgManager.isAutoEnabledForSlot(1)
@@ -508,10 +498,49 @@ class MainActivity : AppCompatActivity() {
             b.text = if (nv) "🤖 S2 Auto: ON" else "🤖 S2 Auto: OFF"
             b.background = boxBg(if (nv) "#059669" else "#1E293B", "#10B981", 9f)
             syncFromEngine()
-        }, LinearLayout.LayoutParams(0, d(38), 1.3f))
+        }, LinearLayout.LayoutParams(0, d(36), 1.3f))
         box.addView(s2Row)
 
-        box.addView(optBtn("Close", "#991B1B", "#DC2626") { dlg.dismiss() }, LinearLayout.LayoutParams(-1, d(36)))
+        // End Destination Switches (Send -> Bot / Send -> Sheet)
+        box.addView(TextView(this).apply {
+            text = "কাজ শেষে ডেটা কোথায় পাঠাবে (2FA + Token + Cookie):"; textSize = 11f
+            setTextColor(Color.parseColor("#CBD5E1")); setPadding(0, 0, 0, d(5))
+        })
+        val destRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, d(8)) }
+        destRow.addView(optBtn(if (SheetManager.autoSendBotEnd) "📤 End→Bot: ON" else "📤 End→Bot: OFF",
+            if (SheetManager.autoSendBotEnd) "#2563EB" else "#1E293B", "#38BDF8") { b ->
+            val nv = !SheetManager.autoSendBotEnd
+            SheetManager.setAutoBotEnd(nv)
+            b.text = if (nv) "📤 End→Bot: ON" else "📤 End→Bot: OFF"
+            b.background = boxBg(if (nv) "#2563EB" else "#1E293B", "#38BDF8", 9f)
+            ToolEngine.notifyListenersPublic()
+        }, LinearLayout.LayoutParams(0, d(38), 1f).apply { marginEnd = d(6) })
+        destRow.addView(optBtn(if (SheetManager.autoSendSheet) "📊 End→Sheet: ON" else "📊 End→Sheet: OFF",
+            if (SheetManager.autoSendSheet) "#059669" else "#1E293B", "#10B981") { b ->
+            val nv = !SheetManager.autoSendSheet
+            SheetManager.setAutoSheet(nv)
+            b.text = if (nv) "📊 End→Sheet: ON" else "📊 End→Sheet: OFF"
+            b.background = boxBg(if (nv) "#059669" else "#1E293B", "#10B981", 9f)
+            ToolEngine.notifyListenersPublic()
+        }, LinearLayout.LayoutParams(0, d(38), 1f))
+        box.addView(destRow)
+
+        val etSheetUrl = EditText(this).apply {
+            setText(SheetManager.sheetUrl)
+            hint = "https://script.google.com/macros/s/.../exec"
+            textSize = 11.5f; setTextColor(Color.WHITE); setHintTextColor(Color.parseColor("#64748B"))
+            background = boxBg("#050811", "#334155", 8f); setPadding(d(10), d(8), d(10), d(8)); isSingleLine = true
+        }
+        box.addView(etSheetUrl, LinearLayout.LayoutParams(-1, d(40)).apply { bottomMargin = d(6) })
+
+        val saveSheetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        saveSheetRow.addView(optBtn("💾 Save Sheet Link", "#059669", "#10B981") {
+            SheetManager.saveSettings(etSheetUrl.text.toString(), SheetManager.autoSendSheet, SheetManager.autoSendBotEnd)
+            Toast.makeText(this@MainActivity, "✅ Google Sheet Link Saved!", Toast.LENGTH_SHORT).show()
+            ToolEngine.notifyListenersPublic()
+        }, LinearLayout.LayoutParams(0, d(38), 1.4f).apply { marginEnd = d(6) })
+        saveSheetRow.addView(optBtn("Close", "#991B1B", "#DC2626") { dlg.dismiss() }, LinearLayout.LayoutParams(0, d(38), 0.9f))
+        box.addView(saveSheetRow)
 
         HackerFx.applyPressAnimToButtons(box)
         dlg.show()
@@ -635,7 +664,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncFromEngine() {
         tvStatusBadge.text = ToolEngine.statusText
-        val clr = when { ToolEngine.statusText.contains("COMPLETED") -> "#00FF9C"; ToolEngine.statusText.contains("RUNNING") || ToolEngine.statusText.contains("2FA") -> "#38BDF8"; ToolEngine.statusText.contains("WAIT") -> "#FBBF24"; ToolEngine.statusText.contains("ERROR") || ToolEngine.statusText.contains("BAD") -> "#F87171"; else -> "#9CA3AF" }
+        val clr = when { ToolEngine.statusText.contains("COMPLETED") -> "#00FF9C"; ToolEngine.statusText.contains("RUNNING") || ToolEngine.statusText.contains("2FA") -> "#38BDF8"; ToolEngine.statusText.contains("WAIT") || ToolEngine.statusText.contains("RESENDING") -> "#FBBF24"; ToolEngine.statusText.contains("ERROR") || ToolEngine.statusText.contains("BAD") -> "#F87171"; else -> "#9CA3AF" }
         tvStatusBadge.setTextColor(Color.parseColor(clr)); tvDoneCount.text = "Done: ${ToolEngine.completedCount}"
 
         if (ToolEngine.isRunning) {
